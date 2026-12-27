@@ -1,0 +1,49 @@
+name: Build packages
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install --only-binary=:all: -r packaging/windows/requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python packaging/windows/build.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+  arch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and test in Arch Linux
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo archlinux:base-devel bash -ec '
+            pacman -Syu --needed --noconfirm python pyside6 steam-devices
+            useradd -m -u "$(stat -c %u /repo)" builder
+            runuser -u builder -- python -m unittest discover -s tests -v
+            runuser -u builder -- bash packaging/arch/build.sh
+          '
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Arch-Linux
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.spec
+*.pkg.tar.*
+.ruff_cache/
+packaging/arch/pkg/
+packaging/arch/src/

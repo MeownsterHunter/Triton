@@ -1,0 +1,4 @@
+PySide6-Essentials==6.10.2
+shiboken6==6.10.2
+hidapi==0.15.0
+pyinstaller==6.19.0

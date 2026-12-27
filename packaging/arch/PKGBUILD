@@ -1,0 +1,25 @@
+# Maintainer: MeownsterHunter
+pkgname=triton-monitor
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
+arch=('any')
+url='https://github.com/MeownsterHunter/Triton'
+license=('GPL-3.0-only')
+depends=('python' 'pyside6' 'steam-devices')
+_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/v$pkgver"
+source=("${_raw}/Triton.py" "${_raw}/packaging/arch/triton-monitor.desktop" "${_raw}/packaging/triton-monitor.png")
+sha256sums=('604eeffdf52d3b37e3cee888e50128f976fb9960c3ef1b2a04001aa73bb00f7d'
+            '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
+            '822bdbc6d52c697127326f027a23a8562e40d9f8decfdaf5f182107e160cc9c9')
+
+check() {
+    QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$srcdir/config" python -IB Triton.py --smoke-test
+}
+
+package() {
+    install -Dm755 Triton.py "$pkgdir/usr/bin/triton-monitor"
+    sed -i '1c#!/usr/bin/python3 -I' "$pkgdir/usr/bin/triton-monitor"
+    install -Dm644 triton-monitor.desktop "$pkgdir/usr/share/applications/triton-monitor.desktop"
+    install -Dm644 triton-monitor.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/triton-monitor.png"
+}

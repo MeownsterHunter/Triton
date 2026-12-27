@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Triton
+GenericName=Steam Controller Monitor
+Comment=Monitor controller inputs, motion, power and Puck signal
+Exec=triton-monitor
+Icon=triton-monitor
+Terminal=false
+Categories=Utility;Game;
+Keywords=Valve;Steam;Controller;Gamepad;Puck;
+StartupWMClass=triton-monitor
