@@ -21,7 +21,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 sudo pacman -U ./triton-monitor-0.1.0-1-any.pkg.tar.zst
 ```
 
-Open **Triton** from your application menu or run `triton-monitor`. The package depends on Python, PySide6 and the Steam device rules. Reconnect the Puck after installing the rules. Run Triton as your regular desktop user.
+Open **Triton** from your application menu or run `triton-monitor`. The package installs udev rules for the controller and Puck. Reconnect the Puck after installation. Run Triton as your regular desktop user.
 
 ### Windows x64
 
@@ -60,7 +60,7 @@ Only the selected chart builds a history. Switching charts starts a new trace.
 
 ## Troubleshooting
 
-- **No input** — Wake the controller and check the source menu. On Arch, confirm that `steam-devices` is installed and reconnect the USB device. On Windows, retry with applications that may hold the device closed.
+- **No input** — Wake the controller and check the source menu. On Arch, reconnect the USB device after installing the package. On Windows, close other applications that may be using the device and try again.
 - **No signal trace** — Wireless signal strength requires the Puck. Check that you selected a wireless slot.
 - **Grip stays lit** — Set the controller on a dry surface away from the Puck and cables, then compare the grip readings. Grip contact is a touch state. Use Trackpad pressure to measure pad presses.
 - **Gyro stays idle** — Select Gyro with the controller awake. If another program changes motion settings, try leaving and reopening the chart.
@@ -69,7 +69,7 @@ For an issue report, include the OS, Triton version, connection type and steps t
 
 ## Build from source
 
-Run commands from the repository root. On Arch, install `base-devel`, `python`, `pyside6` and `steam-devices`. The build uses the checked-out files and validates them against the hashes in [PKGBUILD](packaging/arch/PKGBUILD).
+Run commands from the repository root. On Arch, install `base-devel`, `python`, `pyside6` and `systemd`. The build uses the checked-out files and validates them against the hashes in [PKGBUILD](packaging/arch/PKGBUILD).
 
 ```sh
 python -m unittest discover -s tests -v

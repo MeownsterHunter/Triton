@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Give the active local session access to the Steam Controller and Puck.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1302", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1304", TAG+="uaccess"

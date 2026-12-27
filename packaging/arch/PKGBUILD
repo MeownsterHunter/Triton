@@ -6,18 +6,21 @@ pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
 arch=('any')
 url='https://github.com/MeownsterHunter/Triton'
 license=('GPL-3.0-only')
-depends=('python' 'pyside6' 'steam-devices')
+depends=('python' 'pyside6' 'udev')
 _raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/v$pkgver"
-source=("${_raw}/Triton.py" "${_raw}/packaging/arch/triton-monitor.desktop" "${_raw}/packaging/triton-monitor.png")
+source=("${_raw}/Triton.py" "${_raw}/packaging/arch/triton-monitor.desktop" "${_raw}/packaging/triton-monitor.png"
+        "${_raw}/packaging/arch/70-triton-monitor.rules")
 sha256sums=('604eeffdf52d3b37e3cee888e50128f976fb9960c3ef1b2a04001aa73bb00f7d'
             '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
-            '822bdbc6d52c697127326f027a23a8562e40d9f8decfdaf5f182107e160cc9c9')
+            '822bdbc6d52c697127326f027a23a8562e40d9f8decfdaf5f182107e160cc9c9'
+            '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31')
 
 check() {
     QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$srcdir/config" python -IB Triton.py --smoke-test
 }
 
 package() {
+    install -Dm644 70-triton-monitor.rules "$pkgdir/usr/lib/udev/rules.d/70-triton-monitor.rules"
     install -Dm755 Triton.py "$pkgdir/usr/bin/triton-monitor"
     sed -i '1c#!/usr/bin/python3 -I' "$pkgdir/usr/bin/triton-monitor"
     install -Dm644 triton-monitor.desktop "$pkgdir/usr/share/applications/triton-monitor.desktop"
