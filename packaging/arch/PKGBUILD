@@ -1,6 +1,6 @@
 # Maintainer: MeownsterHunter
 pkgname=triton-monitor
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
 arch=('any')
@@ -9,17 +9,21 @@ license=('GPL-3.0-only')
 depends=('python' 'pyside6' 'udev')
 _raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/v$pkgver"
 source=("${_raw}/Triton.py" "${_raw}/packaging/arch/triton-monitor.desktop" "${_raw}/packaging/triton-monitor.png"
-        "${_raw}/packaging/arch/70-triton-monitor.rules")
-sha256sums=('604eeffdf52d3b37e3cee888e50128f976fb9960c3ef1b2a04001aa73bb00f7d'
+        "${_raw}/packaging/arch/70-triton-monitor.rules"
+        "${_raw}/README.md" "${_raw}/THIRD_PARTY.md")
+sha256sums=('64f0ed7e996b06fb5d03ee9600d4ea4fec9163c38a750cc40e841fa1cc48c2b2'
             '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
             '822bdbc6d52c697127326f027a23a8562e40d9f8decfdaf5f182107e160cc9c9'
-            '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31')
+            '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
+            'b0d40f999b7f8b749fd50fe5dc15a56912a476482c9eb3405450909c719b01eb'
+            '68dd4d7ba112bf7c7f1c5f62f3e94e366b8c3a3835b6b89f07a06f377a863d74')
 
 check() {
     QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$srcdir/config" python -IB Triton.py --smoke-test
 }
 
 package() {
+    install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md THIRD_PARTY.md
     install -Dm644 70-triton-monitor.rules "$pkgdir/usr/lib/udev/rules.d/70-triton-monitor.rules"
     install -Dm755 Triton.py "$pkgdir/usr/bin/triton-monitor"
     sed -i '1c#!/usr/bin/python3 -I' "$pkgdir/usr/bin/triton-monitor"

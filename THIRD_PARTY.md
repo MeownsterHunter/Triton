@@ -7,4 +7,14 @@ Triton's own code is distributed under GPL-3.0-only. The portable Windows archiv
 - [Cython HIDAPI and HIDAPI](https://pypi.org/project/hidapi/0.15.0/#files) provide the Windows USB interface. See the included hidapi license files for authors and terms.
 - [PyInstaller](https://github.com/pyinstaller/pyinstaller/tree/v6.19.0) provides the bootloader under its GPL license with a special distribution exception. See PyInstaller-COPYING.txt.
 
-The Arch package uses system libraries. Steam, Steam Controller and Valve are trademarks of their respective owners. This is an independent project.
+The Arch package uses system libraries.
+
+## Trademarks and affiliation
+
+Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project.
+
+Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners.
+
+## Hardware disclaimer
+
+Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk.

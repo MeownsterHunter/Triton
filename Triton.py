@@ -45,13 +45,19 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QDialog,
+    QLabel,
+    QVBoxLayout,
     QMenu,
     QPushButton,
     QToolTip,
     QWidget,
 )
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
+AFFILIATION = "Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project."
+TRADEMARKS = "Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners."
+HARDWARE_NOTICE = "Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk."
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
     import winhid
@@ -890,11 +896,24 @@ class Art:
         self.dot(400, 95, 2.1, self.theme.led if online else "#7e92a9")
         self.dot(400, 127, 16, self.theme.pad_left if on(16) else "#1d2532", "#0d131b", 1.4)
         c = "#0b1018" if on(16) else "#cfdbe6"
-        self.line(394, 131, 405, 122, c, 5)
-        self.dot(405, 122, 5, "#222b36", c, 1.7)
-        self.dot(405, 122, 2.8, c)
-        self.dot(394, 131, 3.8, "#222b36", c, 1.5)
-        self.line(386, 127, 394, 131, c, 3)
+        # Use a generic Home symbol for the controller's system button.
+        home = QPainterPath(QPointF(391, 126))
+        for x, y in (
+            (400, 119),
+            (409, 126),
+            (407, 126),
+            (407, 134),
+            (402, 134),
+            (402, 129),
+            (398, 129),
+            (398, 134),
+            (393, 134),
+            (393, 126),
+        ):
+            home.lineTo(x, y)
+        home.closeSubpath()
+        self.style(None, c, 1.8)
+        p.drawPath(home)
         self.box(381, 237, 38, 18, 9, self.theme.pad_right if on(4) else "#303a47", "#090e16", 1.6)
         for x in (394, 400, 406):
             self.dot(x, 246, 1.35, "#0b1018" if on(4) else "#eff4fb")
@@ -1133,12 +1152,53 @@ class Monitor(QWidget):
         QShortcut("R", self, activated=lambda: self.group.button(RADIO).click())
         for i in range(len(MODES)):
             QShortcut(str(i + 1), self, activated=lambda n=i: self.group.button(n).click())
+        self.about = self.button("", 19, 22, 138)
+        self.about.setObjectName("about")
+        self.about.setAccessibleName("About Triton")
+        self.about.setToolTip("About Triton (F1)")
+        self.about.clicked.connect(self.show_about)
+        QShortcut("F1", self, activated=self.about.click)
         self.set_icon()
         self.frame = QTimer(self)
         self.frame.setTimerType(Qt.TimerType.PreciseTimer)
         self.frame.timeout.connect(self.refresh)
         self.frame.start(16)
         self.refresh()
+
+    def show_about(self):
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle("About Triton")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setSpacing(10)
+        theme = self.theme
+
+        def label(text, size, ink, bold=False):
+            widget = QLabel(text)
+            widget.setStyleSheet(f"color:{ink};")
+            widget.setFont(text_font(size, bold, False))
+            widget.setFixedWidth(min(440, self.screen().availableGeometry().width() - 96))
+            widget.setWordWrap(True)
+            widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            layout.addWidget(widget)
+
+        label(f"Triton  {VERSION}", 23, theme.text, True)
+        label("Steam Controller monitor  •  GPL-3.0-only", 14, theme.left, True)
+        layout.addSpacing(4)
+        label("Trademarks and affiliation", 15, theme.text, True)
+        label(AFFILIATION, 14, theme.soft)
+        label(TRADEMARKS, 14, theme.soft)
+        layout.addSpacing(4)
+        label("Hardware disclaimer", 15, theme.text, True)
+        label(HARDWARE_NOTICE, 14, theme.soft)
+        close = QPushButton("Close")
+        close.setFixedSize(94, 34)
+        close.setDefault(True)
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetFixedSize)
+        dialog.open()
 
     def set_icon(self):
         icon = QPixmap(48, 48)
@@ -1179,6 +1239,8 @@ class Monitor(QWidget):
             QMenu::item:selected {{background:{self.theme.selected}; color:{self.theme.selected_text};}}
             QPushButton {{background:{self.theme.control}; border:1px solid {self.theme.control_edge}; color:{self.theme.control_text};
                 font:600 {max(10, round(14 * self.scale))}px '{SANS}'; border-radius:{round(8 * self.scale)}px;}}
+            QPushButton#about {{background:transparent; border:1px solid transparent;}}
+            QPushButton#about:hover, QPushButton#about:focus {{border-color:{self.theme.focus_edge};}}
             MenuButton {{padding-right:{round(35 * self.scale)}px;}}
             QPushButton:hover, QPushButton:focus {{border-color:{self.theme.focus_edge}; color:{self.theme.text};}}
             QPushButton:checked {{background:{self.theme.selected}; color:{self.theme.selected_text}; border-color:{self.theme.selected_edge};}}
@@ -1425,7 +1487,9 @@ class Monitor(QWidget):
         p = d.p
         now, s, bits, power, trail, rate, gaps, moving, label, n = self.view
         d.icon(28, 39)
-        d.txt(68, 38, 105, "Triton", 27, self.theme.text, START, True)
+        d.txt(61, 38, 74, "Triton", 24, self.theme.text, START, True)
+        d.dot(145, 39, 7, None, self.theme.soft, 1.2)
+        d.txt(138, 39, 14, "i", 11, self.theme.soft, CENTER, True)
         radio = self.frozen_radio or self.rx.radio(self.current, now)
         d.line(162, 26, 162, 52)
         if self.is_docked:

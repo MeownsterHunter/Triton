@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import os
+from pathlib import Path
 import struct
 import unittest
 from unittest.mock import patch, Mock
@@ -115,6 +116,29 @@ class Protocol(unittest.TestCase):
         hid.read.return_value = []
         with self.assertRaises(BlockingIOError):
             winhid.receive(hid)
+
+    def test_about(self):
+        app = tr.QApplication.instance() or tr.QApplication([])
+        with patch.object(tr.Receiver, "scan"):
+            win = tr.Monitor()
+            try:
+                win.show()
+                app.processEvents()
+                win.about.click()
+                app.processEvents()
+                dialog = win.findChild(tr.QDialog)
+                self.assertTrue(dialog.isVisible())
+                labels = [label.text() for label in dialog.findChildren(tr.QLabel)]
+                self.assertIn(f"Triton  {tr.VERSION}", labels)
+                root = Path(__file__).resolve().parents[1]
+                for notice in (tr.AFFILIATION, tr.TRADEMARKS, tr.HARDWARE_NOTICE):
+                    self.assertIn(notice, labels)
+                    for doc in ("README.md", "THIRD_PARTY.md"):
+                        self.assertIn(notice, (root / doc).read_text(encoding="utf-8"))
+                dialog.findChild(tr.QPushButton).click()
+                self.assertFalse(dialog.isVisible())
+            finally:
+                win.close()
 
     def test_ui(self):
         app = tr.QApplication.instance() or tr.QApplication([])

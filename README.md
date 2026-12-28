@@ -14,21 +14,21 @@ Download the file for your platform and `SHA256SUMS` from the same release. Both
 
 ### Arch Linux
 
-Run these commands in the download directory for v0.1.0.
+Run these commands in the download directory for v0.1.1.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-sudo pacman -U ./triton-monitor-0.1.0-1-any.pkg.tar.zst
+sudo pacman -U ./triton-monitor-0.1.1-1-any.pkg.tar.zst
 ```
 
 Open **Triton** from your application menu or run `triton-monitor`. The package installs udev rules for the controller and Puck. Reconnect the Puck after installation. Run Triton as your regular desktop user.
 
 ### Windows x64
 
-Download `Triton-0.1.0-windows-x86_64.zip`. In PowerShell, compare the following hash with the ZIP entry in `SHA256SUMS`.
+Download `Triton-0.1.1-windows-x86_64.zip`. In PowerShell, compare the following hash with the ZIP entry in `SHA256SUMS`.
 
 ```powershell
-Get-FileHash .\Triton-0.1.0-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\Triton-0.1.1-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Choose **Extract All**, open the **Triton** folder and run **Triton.exe**. Keep the `_internal` directory beside the executable. The ZIP includes Python and Qt. Windows may warn about an unknown publisher.
@@ -50,6 +50,7 @@ Only the selected chart builds a history. Switching charts starts a new trace.
 | G or 6 | Grip contact | 0 for neither hand, 1 for left, 2 for right and 3 for both |
 | 4 | Gyro | Three axes of rotation, with acceleration in the sensor panel |
 | T | Themes | Preview 11 palettes. Select one to save it or press Esc to cancel. |
+| F1 | About Triton | View the version, license and notices. You can also click the Triton name in the header. |
 | Space | Pause or resume | Freeze or resume the display |
 
 **Docked** requires both a Puck dock signal and at least 4.0 V of input power reported by the selected controller after docking. Allow a few seconds for the next power report. Readings expire after eight seconds. At 100% charge, the test controller reported **Full** with 4.92–4.98 V at the input and stayed **Docked**. Charging current is not required. This indicator cannot measure contact resistance.
@@ -89,4 +90,14 @@ Both builds write to `dist/`. Run `python Triton.py` with the dependencies insta
 
 ## License
 
-Triton is distributed under [GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY.md) for bundled libraries. This is an independent project unaffiliated with Valve.
+Triton is distributed under [GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY.md) for bundled libraries.
+
+## Trademarks and affiliation
+
+Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project.
+
+Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners.
+
+## Hardware disclaimer
+
+Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk.
