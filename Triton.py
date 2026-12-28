@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 AFFILIATION = "Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project."
 TRADEMARKS = "Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners."
 HARDWARE_NOTICE = "Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk."
@@ -675,11 +675,11 @@ class Art:
         self.p.drawText(QRectF(x, y - size, w, size * 2), align, str(txt))
 
     def icon(self, x, y, live=True):
-        size = max(16, round(42 * self.p.transform().m11() * self.p.device().devicePixelRatioF()))
+        size = max(16, round(62 * self.p.transform().m11() * self.p.device().devicePixelRatioF()))
         img = theme_icon(self.theme.name, size)
         self.p.save()
         self.p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        self.p.drawPixmap(QRectF(x - 9, y - 21, 42, 42), img, QRectF(img.rect()))
+        self.p.drawPixmap(QRectF(x - 23, y - 31, 62, 62), img, QRectF(img.rect()))
         self.p.restore()
 
     def shell(self):

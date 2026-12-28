@@ -14,21 +14,21 @@ Download the file for your platform and `SHA256SUMS` from the same release. Both
 
 ### Arch Linux
 
-Run these commands in the download directory for v0.1.2.
+Run these commands in the download directory for v0.1.3.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-sudo pacman -U ./triton-monitor-0.1.2-1-any.pkg.tar.zst
+sudo pacman -U ./triton-monitor-0.1.3-1-any.pkg.tar.zst
 ```
 
 Open **Triton** from your application menu or run `triton-monitor`. The package installs udev rules for the controller and Puck. Reconnect the Puck after installation. Run Triton as your regular desktop user.
 
 ### Windows x64
 
-Download `Triton-0.1.2-windows-x86_64.zip`. In PowerShell, compare the following hash with the ZIP entry in `SHA256SUMS`.
+Download `Triton-0.1.3-windows-x86_64.zip`. In PowerShell, compare the following hash with the ZIP entry in `SHA256SUMS`.
 
 ```powershell
-Get-FileHash .\Triton-0.1.2-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\Triton-0.1.3-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Choose **Extract All**, open the **Triton** folder and run **Triton.exe**. Keep the `_internal` directory beside the executable. The ZIP includes Python and Qt. Windows may warn about an unknown publisher.
