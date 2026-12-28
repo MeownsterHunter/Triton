@@ -62,7 +62,7 @@ A full controller can draw 0 mA and still show **Docked**. Triton can't measure 
 
 - If input stops, wake the controller and check the source menu. On Windows, close other apps using the controller.
 - If the signal chart is empty, select a Puck slot. Signal strength is only available over wireless.
-- If a grip stays lit, set the controller on a dry surface away from the Puck and cables. Compare the readings with your hands off.
+- If a grip stays lit, press `G` and compare the readings on and off the Puck. Let go of the controller each time.
 - If motion stops, reopen Gyro. Triton uses an existing motion stream or requests one while the chart is visible. It releases its own stream when you switch charts, pause, minimize or quit.
 
 When [reporting a bug](https://github.com/MeownsterHunter/Triton/issues), include your OS, Triton version, connection type and steps to reproduce it. Omit serial numbers and device paths.
