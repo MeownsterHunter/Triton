@@ -1,6 +1,6 @@
 # Maintainer: MeownsterHunter
 pkgname=triton-monitor
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
 pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
 arch=('any')
@@ -8,21 +8,56 @@ url='https://github.com/MeownsterHunter/Triton'
 license=('GPL-3.0-only')
 depends=('python' 'pyside6' 'udev')
 _raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/v$pkgver"
-source=("${_raw}/Triton.py" "${_raw}/packaging/arch/triton-monitor.desktop" "${_raw}/packaging/triton-monitor.png"
-        "${_raw}/packaging/arch/70-triton-monitor.rules"
-        "${_raw}/README.md" "${_raw}/THIRD_PARTY.md")
-sha256sums=('64f0ed7e996b06fb5d03ee9600d4ea4fec9163c38a750cc40e841fa1cc48c2b2'
-            '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
-            '822bdbc6d52c697127326f027a23a8562e40d9f8decfdaf5f182107e160cc9c9'
-            '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
-            'b0d40f999b7f8b749fd50fe5dc15a56912a476482c9eb3405450909c719b01eb'
-            '68dd4d7ba112bf7c7f1c5f62f3e94e366b8c3a3835b6b89f07a06f377a863d74')
+source=(
+    "${_raw}/Triton.py"
+    "${_raw}/packaging/arch/triton-monitor.desktop"
+    "${_raw}/packaging/triton-monitor.png"
+    "${_raw}/packaging/arch/70-triton-monitor.rules"
+    "${_raw}/README.md"
+    "${_raw}/THIRD_PARTY.md"
+    "${_raw}/themes/Triton.png"
+    "${_raw}/themes/Midnight.png"
+    "${_raw}/themes/Orchid.png"
+    "${_raw}/themes/Ember.png"
+    "${_raw}/themes/Evergreen.png"
+    "${_raw}/themes/Glacier.png"
+    "${_raw}/themes/Cherry.png"
+    "${_raw}/themes/Graphite.png"
+    "${_raw}/themes/Neon.png"
+    "${_raw}/themes/Daylight.png"
+    "${_raw}/themes/Sand.png"
+)
+sha256sums=(
+    '452f61193a5b223a3f1204bffc151fc32899923d2ab6a78002163d5a1b1ba639'
+    '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
+    '499b71ea63691966bfe11650ddedf2e7849190b212d0c1efabe0164c6ff389b3'
+    '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
+    'e6950c3ce92b7540be220122e5323de1afc07803ddab0a149c7da3933a07f9b9'
+    '68dd4d7ba112bf7c7f1c5f62f3e94e366b8c3a3835b6b89f07a06f377a863d74'
+    'ee9e57be14024c3b90ad34dd39adc559a61c66311994fb80ab8d77e108bf8e41'
+    '084e12bdc11282c24639d5a63e2ffd1246b630dd2c8e48f5b29143664d34a335'
+    '0b0a85b1075ffa5d83b720d1bcd28e681b60b6eddda228d641e9239e4241a982'
+    'd47eeb423bbeb88151144b0706d88d64e3827b6e0c682a7b4837fb3d4823b191'
+    '889f2be377906084827da29b9f28afafe67dd7f7ad06962f4488b97e944036c1'
+    '9973e666200cba44dfd61e763e97b0c747729647030d0fb716d41de86585b025'
+    'ceefd5a77acb1a65103a0c3dc2b6b710d6999c2e8e6047ed4b2539157297eb14'
+    '5434ac99bb00eff5cf138b586193b5eee2770ffe6392a4008efbf609ea2a28d0'
+    'a985774f8c6fbd33c7b17dcea0fe594ba0c7302549fef2f8dc9aca36d5a6c32b'
+    '8c768910fe71c72422918db2d74ef6884e4056414539fefdb61e0f6997830b58'
+    'acd089b57a529e73facba4ccd0ef12919c563c501111d546b01b0043801c488f'
+)
+
+prepare() {
+    mkdir -p themes
+    cp -- Triton.png Midnight.png Orchid.png Ember.png Evergreen.png Glacier.png Cherry.png Graphite.png Neon.png Daylight.png Sand.png themes/
+}
 
 check() {
     QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$srcdir/config" python -IB Triton.py --smoke-test
 }
 
 package() {
+    install -Dm644 -t "$pkgdir/usr/share/$pkgname/themes" themes/*.png
     install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md THIRD_PARTY.md
     install -Dm644 70-triton-monitor.rules "$pkgdir/usr/lib/udev/rules.d/70-triton-monitor.rules"
     install -Dm755 Triton.py "$pkgdir/usr/bin/triton-monitor"

@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 AFFILIATION = "Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project."
 TRADEMARKS = "Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners."
 HARDWARE_NOTICE = "Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk."
@@ -623,6 +623,18 @@ def text_font(size, bold, mono):
     return f
 
 
+@lru_cache(maxsize=64)
+def theme_icon(name, size):
+    entry = Path(__file__).absolute()
+    folder = entry.parent / "themes"
+    if entry.name == "triton-monitor":
+        folder = entry.parent.parent / "share" / "triton-monitor" / "themes"
+    image = QPixmap(str(folder / (name + ".png")))
+    if image.isNull():
+        raise FileNotFoundError(f"Missing icon for {name}")
+    return image.scaledToHeight(size, Qt.TransformationMode.SmoothTransformation)
+
+
 class Art:
     def __init__(self, painter, theme):
         self.theme = theme
@@ -663,15 +675,12 @@ class Art:
         self.p.drawText(QRectF(x, y - size, w, size * 2), align, str(txt))
 
     def icon(self, x, y, live=True):
-        for i, h in enumerate((8, 17, 28, 15, 9)):
-            self.line(
-                x + i * 6,
-                y - h / 2,
-                x + i * 6,
-                y + h / 2,
-                (self.theme.left if i < 3 else self.theme.right) if live else self.theme.dim,
-                3.6,
-            )
+        size = max(16, round(42 * self.p.transform().m11() * self.p.device().devicePixelRatioF()))
+        img = theme_icon(self.theme.name, size)
+        self.p.save()
+        self.p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self.p.drawPixmap(QRectF(x - 9, y - 21, 42, 42), img, QRectF(img.rect()))
+        self.p.restore()
 
     def shell(self):
         p = self.p
@@ -1201,12 +1210,10 @@ class Monitor(QWidget):
         dialog.open()
 
     def set_icon(self):
-        icon = QPixmap(48, 48)
-        icon.fill(QColor(self.theme.bg))
-        q = QPainter(icon)
-        Art(q, self.theme).icon(12, 24)
-        q.end()
-        self.setWindowIcon(QIcon(icon))
+        icon = QIcon()
+        for size in (24, 48, 96, 256):
+            icon.addPixmap(theme_icon(self.theme.name, size))
+        self.setWindowIcon(icon)
 
     def button(self, name, x, y, w, widget=QPushButton):
         b = widget(name, self)

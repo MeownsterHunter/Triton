@@ -14,21 +14,21 @@ Download the file for your platform and `SHA256SUMS` from the same release. Both
 
 ### Arch Linux
 
-Run these commands in the download directory for v0.1.1.
+Run these commands in the download directory for v0.1.2.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-sudo pacman -U ./triton-monitor-0.1.1-1-any.pkg.tar.zst
+sudo pacman -U ./triton-monitor-0.1.2-1-any.pkg.tar.zst
 ```
 
 Open **Triton** from your application menu or run `triton-monitor`. The package installs udev rules for the controller and Puck. Reconnect the Puck after installation. Run Triton as your regular desktop user.
 
 ### Windows x64
 
-Download `Triton-0.1.1-windows-x86_64.zip`. In PowerShell, compare the following hash with the ZIP entry in `SHA256SUMS`.
+Download `Triton-0.1.2-windows-x86_64.zip`. In PowerShell, compare the following hash with the ZIP entry in `SHA256SUMS`.
 
 ```powershell
-Get-FileHash .\Triton-0.1.1-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\Triton-0.1.2-windows-x86_64.zip -Algorithm SHA256
 ```
 
 Choose **Extract All**, open the **Triton** folder and run **Triton.exe**. Keep the `_internal` directory beside the executable. The ZIP includes Python and Qt. Windows may warn about an unknown publisher.
@@ -49,7 +49,7 @@ Only the selected chart builds a history. Switching charts starts a new trace.
 | 3 | Trackpad pressure | Raw pressure on each touchpad |
 | G or 6 | Grip contact | 0 for neither hand, 1 for left, 2 for right and 3 for both |
 | 4 | Gyro | Three axes of rotation, with acceleration in the sensor panel |
-| T | Themes | Preview 11 palettes. Select one to save it or press Esc to cancel. |
+| T | Themes | Preview 11 palettes with matching trident artwork in the header and window icon. Select one to save it or press Esc to cancel. |
 | F1 | About Triton | View the version, license and notices. You can also click the Triton name in the header. |
 | Space | Pause or resume | Freeze or resume the display |
 
@@ -86,7 +86,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe packaging/windows/build.py
 ```
 
-Both builds write to `dist/`. Run `python Triton.py` with the dependencies installed to try the app from source. Add `--smoke-test` to render a frame and exit automatically.
+Keep the `themes/` folder beside `Triton.py` when running from source. Both builds write to `dist/`. Run `python Triton.py` with the dependencies installed to try the app from source. Add `--smoke-test` to render a frame and exit automatically.
 
 ## License
 

@@ -153,6 +153,8 @@ class Protocol(unittest.TestCase):
                     self.assertFalse(win.grab().isNull())
                 for palette in tr.THEMES.values():
                     win.apply_theme(palette)
+                    self.assertEqual(tr.theme_icon(palette.name, 48).height(), 48)
+                    self.assertFalse(win.windowIcon().isNull())
                     self.assertFalse(win.grab().isNull())
             finally:
                 win.close()

@@ -29,6 +29,8 @@ subprocess.run(
         "--noupx",
         "--name",
         "Triton",
+        "--add-data",
+        "themes:themes",
         "--icon",
         "packaging/triton.ico",
         "--hidden-import",
