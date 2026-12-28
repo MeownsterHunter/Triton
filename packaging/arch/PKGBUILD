@@ -13,7 +13,8 @@ source=(
     "${_raw}/packaging/arch/triton-monitor.desktop"
     "${_raw}/packaging/triton-monitor.png"
     "${_raw}/packaging/arch/70-triton-monitor.rules"
-    "${_raw}/README.md"
+    # The README changed after v0.1.3. Use the tagged copy again at the next release.
+    "https://raw.githubusercontent.com/MeownsterHunter/Triton/b6d3e2039531be39ed4a50c4075deb7b3faf5157/README.md"
     "${_raw}/THIRD_PARTY.md"
     "${_raw}/themes/Triton.png"
     "${_raw}/themes/Midnight.png"
@@ -32,7 +33,7 @@ sha256sums=(
     '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
     'e7b6bb0f87edb92d3338e94a5c6db62bcb7acc329efbc1f22edc3be811b1d1f3'
     '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
-    '1bacdcf07d829a5c0433f77610b8e1363555362d96151b96681ff9cef71f8b3b'
+    '332bdae9635aaa7c95ca1bb17f5bbce24ecf9202df211a80aae500014564a396'
     '68dd4d7ba112bf7c7f1c5f62f3e94e366b8c3a3835b6b89f07a06f377a863d74'
     'c647281455a2cc6561107d0ce376aea2e8c1c58a24bfece64de1d508f4cdd0c7'
     '0f53913921a0221262f6f7c6a7d870b26e4a96c067c29ed1496e59b1015bfb04'
