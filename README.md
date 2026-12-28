@@ -52,7 +52,7 @@ Only the selected chart builds a history. Switching charts starts a new trace.
 | T | Themes | Preview 11 palettes. Select one to save it or press Esc to cancel. |
 | Space | Pause or resume | Freeze or resume the display |
 
-**Docked** requires both a Puck dock signal and at least 4.0 V of input power reported by the selected controller after docking. Allow a few seconds for the next power report. Readings expire after eight seconds. At full charge the current can drop, so the check uses voltage. The full-charge case still needs hardware verification. This indicator cannot measure contact resistance.
+**Docked** requires both a Puck dock signal and at least 4.0 V of input power reported by the selected controller after docking. Allow a few seconds for the next power report. Readings expire after eight seconds. At 100% charge, the test controller reported **Full** with 4.92–4.98 V at the input and stayed **Docked**. Charging current is not required. This indicator cannot measure contact resistance.
 
 **Firmware** shows the build IDs reported by the controller and Puck. Hover over an ID for its UTC build date. A dash means no verified ID is available.
 

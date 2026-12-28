@@ -48,6 +48,15 @@ class Protocol(unittest.TestCase):
         dock.ingest(b"\x79\x01", 15)
         self.assertFalse(tr.docked(ch, dock, 15))
 
+    def test_full_battery_on_puck(self):
+        ch = tr.Channel("Puck slot 1", "1", 1)
+        dock = tr.Dock("1")
+        dock.info.dock = "Docked"
+        for mv, current in ((4920, 106), (4980, 106), (4980, 0), (0, 0)):
+            with self.subTest(mv=mv, current=current):
+                ch.ingest(struct.pack("<BBB6H", 0x43, 4, 100, 4100, 4000, mv, 0, current, 0), 1)
+                self.assertEqual(tr.docked(ch, dock, 1), mv > 0)
+
     def test_motion_and_grips(self):
         ch = tr.Channel("Puck slot 1")
         ch.trace = tr.Trace(tr.GRIPS)
