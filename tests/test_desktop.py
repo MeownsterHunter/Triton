@@ -328,12 +328,19 @@ class Desktop(unittest.TestCase):
 class Discovery(unittest.TestCase):
     def test_detects_puck_even_when_sleeping_or_access_denied(self):
         rx = Mock(channels={})
-        with patch.object(tr, "WINDOWS", False), patch.object(tr, "endpoints") as devices, \
-                patch.object(tr.os, "open", side_effect=PermissionError):
-            for interface in (6, 0, 2, None):
-                devices.return_value = [] if interface is None else [("dev", "hidraw0", interface)]
+        if tr.WINDOWS:
+            devices = self.enterContext(patch.object(tr.winhid, "discover"))
+            self.enterContext(patch.object(tr.winhid, "connect", side_effect=PermissionError))
+        else:
+            devices = self.enterContext(patch.object(tr, "endpoints"))
+            self.enterContext(patch.object(tr.os, "open", side_effect=PermissionError))
+        for interface in (6, 0, 2, None):
+            with self.subTest(interface=interface):
+                devices.return_value = [] if interface is None else [("dev", "puck", interface)]
                 tr.Receiver.scan(rx)
                 self.assertEqual(rx.puck_present, interface in (6, 2))
+                self.assertEqual(rx.denied, interface is not None)
+                self.assertFalse(rx.channels)
 
 
 class Startup(unittest.TestCase):
