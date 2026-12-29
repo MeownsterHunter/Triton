@@ -39,7 +39,7 @@ jobs:
       - name: Build and test in Arch Linux
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo archlinux:base-devel bash -ec '
-            pacman -Syu --needed --noconfirm python pyside6 systemd ttf-dejavu
+            pacman -Syu --needed --noconfirm python pyside6 systemd ttf-dejavu hicolor-icon-theme
             udevadm verify packaging/arch/70-triton-monitor.rules
             useradd -m -u "$(stat -c %u /repo)" builder
             runuser -u builder -- python -m unittest discover -s tests -v
