@@ -448,6 +448,7 @@ class Board(QWidget):
     selection = Signal()
     changed = Signal()
     message = Signal(str)
+    remove_hover = Signal(bool)
 
     def __init__(self, theme, unavailable):
         super().__init__()
@@ -455,6 +456,8 @@ class Board(QWidget):
         self.unavailable = unavailable
         self.stacks = []
         self.active = None
+        self.remove_target = None
+        self.over_remove = False
         self.selected = self.dragging = self.snap = self.press = self.playing = None
         self.scale = 1.
         self.offset = QPointF()
@@ -669,7 +672,16 @@ class Board(QWidget):
             self.delta = QPointF(45, HEIGHT/2)
         self.move_drag(point)
 
+    def update_remove_hover(self, point=None):
+        target = self.remove_target
+        hovered = (point is not None and target is not None and target.isVisible()
+                   and target.rect().contains(target.mapFromGlobal(self.mapToGlobal(point)).toPoint()))
+        if hovered != self.over_remove:
+            self.over_remove = hovered
+            self.remove_hover.emit(hovered)
+
     def cancel_drag(self):
+        self.update_remove_hover()
         self.press = None
         if self.dragging:
             self.dragging = self.snap = None
@@ -754,10 +766,12 @@ class Board(QWidget):
             self.offset = offset+pos-start
             self.update()
             return
+        if not self.dragging and (start-pos).manhattanLength() < 5:
+            return
+        self.update_remove_hover(pos)
         if not self.dragging:
-            if (start-pos).manhattanLength() < 5:
-                return
-            self.before = self.snapshot()
+            # Preserve the original lane and index even when dragging a whole connected tail.
+            self.before, self.drag_source = deepcopy(((self.stacks, self.active), item))
             s, i = item
             root = self.root(s)
             if i == 0:
@@ -775,8 +789,18 @@ class Board(QWidget):
         self.move_drag(pos)
 
     def mouseReleaseEvent(self, event):
-        if self.dragging:
-            self.drop(event.position())
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self.dragging and self.press:
+            self.update_remove_hover(event.position())
+            if self.over_remove:
+                self.update_remove_hover()
+                self.dragging = self.snap = self.press = None
+                self.stacks, self.active = self.before
+                self.selected = self.drag_source
+                self.delete()
+            else:
+                self.drop(event.position())
         self.press = None
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
@@ -784,8 +808,9 @@ class Board(QWidget):
         self.zoom(1.12**(event.angleDelta().y()/120), event.position())
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            self.delete()
+        if event.key() == Qt.Key.Key_Backspace:
+            if not event.isAutoRepeat():
+                self.delete()
         else:
             super().keyPressEvent(event)
 
@@ -803,7 +828,12 @@ class Board(QWidget):
             p.drawText(self.rect().translated(0, 28), CENTER, tr("then add the actions to run."))
         p.translate(self.offset)
         p.scale(self.scale, self.scale)
-        roots = self.visible_roots() + ([self.dragging] if self.dragging else [])
+        if self.over_remove:
+            # Show which step will be removed, without the dragged tail covering the canvas.
+            roots, selection = [self.before[1]], self.drag_source
+        else:
+            roots = self.visible_roots() + ([self.dragging] if self.dragging else [])
+            selection = self.selected
         for root in roots:
             root.layout()
             if not root.branches:
@@ -834,12 +864,12 @@ class Board(QWidget):
                 p.setOpacity(.55)
             for i, block in enumerate(s.blocks):
                 paint_step(p, self.theme, block, i, len(s.blocks),
-                           self.selected == (s, i), self.playing == (s, i),
+                           selection == (s, i), self.playing == (s, i),
                            block.key in self.unavailable, bool(s.branches),
                            len(s.blocks) > 1 and s.blocks[1].key in CONDITIONS)
                 p.translate(0, HEIGHT)
             p.restore()
-        if self.snap:
+        if self.snap and not self.over_remove:
             s, i = self.snap
             a = s.pos + QPointF(0, i*HEIGHT)
             p.setPen(QPen(QColor(self.theme.left), 3))

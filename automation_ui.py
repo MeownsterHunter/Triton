@@ -9,11 +9,11 @@ import ctypes
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QProcess, QSignalBlocker, QSize, Qt, QUrl, QTimer, Signal
+from PySide6.QtCore import QEvent, QProcess, QSignalBlocker, QSize, Qt, QUrl, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QColor, QFontMetrics, QDesktopServices, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QLineEdit, QStyle, QStyledItemDelegate, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QListView, QListWidget,
-    QPushButton, QSpinBox, QSystemTrayIcon, QVBoxLayout, QWidget, QScrollArea, QMenu, QFrame, QSizePolicy,
+    QPushButton, QSpinBox, QSplitter, QSystemTrayIcon, QVBoxLayout, QWidget, QScrollArea, QMenu, QFrame, QSizePolicy,
 )
 
 from blocks import Board, Palette, Stack, LABELS, CONDITIONS, color_for, font
@@ -468,6 +468,51 @@ class RuleSelector(QComboBox):
         event.ignore()
 
 
+class PaneSplitter(QSplitter):
+    def __init__(self, orientation, primary, pane, owner, key, default):
+        super().__init__(orientation)
+        self.horizontal = orientation == Qt.Orientation.Horizontal
+        self.drag_offset = None
+        self.setChildrenCollapsible(False)
+        self.setOpaqueResize(True)
+        self.setHandleWidth(12)
+        self.addWidget(primary)
+        self.addWidget(pane)
+        pane.setMouseTracking(True)
+        pane.installEventFilter(self)
+        self.setStretchFactor(0, 1)
+        self.setStretchFactor(1, 0)
+        settings = owner.window.settings
+        size = settings.value(key, default, type=int)
+        self.setSizes([1000, size if size > 0 else default])
+        self.splitterMoved.connect(lambda: settings.setValue(key, self.sizes()[1]))
+
+    def axis(self, point):
+        return point.x() if self.horizontal else point.y()
+
+    def eventFilter(self, pane, event):
+        kind = event.type()
+        if kind == QEvent.Type.MouseMove and self.drag_offset is not None:
+            pos = self.axis(self.mapFromGlobal(event.globalPosition()))
+            self.moveSplitter(round(pos - self.drag_offset), 1)
+            return True
+        if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            self.drag_offset = None
+            if not pane.rect().contains(event.position().toPoint()) or self.axis(event.position()) >= 9:
+                pane.unsetCursor()
+        if kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress):
+            if self.axis(event.position()) < 9:
+                pane.setCursor(Qt.CursorShape.SizeHorCursor if self.horizontal else Qt.CursorShape.SizeVerCursor)
+                if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                    self.drag_offset = self.axis(event.position()) + self.handleWidth()
+                    return True
+            else:
+                pane.unsetCursor()
+        elif kind == QEvent.Type.Leave and self.drag_offset is None:
+            pane.unsetCursor()
+        return super().eventFilter(pane, event)
+
+
 class Editor(QDialog):
     def __init__(self, owner):
         super().__init__(owner.window)
@@ -480,6 +525,7 @@ class Editor(QDialog):
         t = owner.window.theme
         self.setStyleSheet(f"""
             QWidget {{ background:{t.bg}; color:{t.text}; font-size:13px; }}
+            QSplitter::handle {{ background:{t.bg}; }}
             QFrame#side {{ background:{t.panel}; border:1px solid {t.edge}; border-radius:12px; }}
             QLabel,QCheckBox {{ background:transparent; }}
             QLabel#title {{ font-size:20px; font-weight:700; }}
@@ -575,6 +621,8 @@ class Editor(QDialog):
         lib.setContentsMargins(1, 15, 1, 8)
         self.library_title = label("", "section")
         lib.addWidget(self.library_title)
+        self.board.remove_target = left
+        self.board.remove_hover.connect(self.show_remove_target)
         self.palette = Palette(self.board)
         scroll = QScrollArea()
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -582,8 +630,9 @@ class Editor(QDialog):
         lib.addWidget(scroll)
         sidebar.addWidget(left, 1)
         main.addLayout(sidebar)
-        center = QVBoxLayout()
-        center.setContentsMargins(12, 6, 12, 0)
+        workspace = QWidget()
+        center = QVBoxLayout(workspace)
+        center.setContentsMargins(12, 6, 0, 0)
         self.naming = None
         self.rule_name = QLineEdit()
         self.rule_name.setMaxLength(64)
@@ -599,10 +648,8 @@ class Editor(QDialog):
         controls = row(self.canvas_title, self.rule_name, self.zoom_out, self.zoom_in, self.fit_button)
         controls.setStretch(1, 1)
         center.addLayout(controls)
-        center.addWidget(self.board, 1)
-        main.addLayout(center, 1)
         right, side = panel()
-        right.setFixedWidth(272)
+        right.setMinimumWidth(232)
         self.section = label(tr("Step settings"), "section")
         side.addWidget(self.section)
         self.config = QScrollArea()
@@ -624,11 +671,17 @@ class Editor(QDialog):
         log.addWidget(self.activity_title)
         self.history = QListWidget()
         self.history.setWordWrap(True)
-        self.history.setFixedHeight(120)
+        self.history.setMinimumHeight(48)
+        self.history.setResizeMode(QListView.ResizeMode.Adjust)
         self.history.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         log.addWidget(self.history)
-        center.addWidget(activity)
-        main.addWidget(right)
+        self.activity_split = PaneSplitter(Qt.Orientation.Vertical, self.board, activity, owner,
+                                           "automation/activityHeight", 170)
+        center.addWidget(self.activity_split, 1)
+        self.settings_split = PaneSplitter(Qt.Orientation.Horizontal, workspace, right, owner,
+                                           "automation/settingsWidth", 272)
+        main.addWidget(self.settings_split, 1)
+        self.board.installEventFilter(self)
         root.addLayout(main, 1)
         self.feedback = label("", "muted")
         self.feedback.setWordWrap(True)
@@ -756,6 +809,21 @@ class Editor(QDialog):
         self.status()
         self.tell(tr("Restored saved rules. Undo to recover your previous draft."))
 
+    def show_remove_target(self, hovered):
+        t = self.board.theme
+        self.board.remove_target.setStyleSheet(
+            f"QFrame#side {{ border-color:{t.focus_edge}; background:{t.selected}; }}"
+            f"QLabel#section {{ color:{t.selected_text}; }}" if hovered else "")
+        self.library_title.setText("    ×  " + self.delete_button.text() if hovered else "    " + tr("Step library"))
+
+    def keyPressEvent(self, event):
+        if (event.key() == Qt.Key.Key_Delete and not event.modifiers()
+                and not isinstance(self.focusWidget(), (QLineEdit, QSpinBox, QComboBox))):
+            if not event.isAutoRepeat() and not self.palette.pressed:
+                self.board.delete()
+            return
+        super().keyPressEvent(event)
+
     def reject(self):
         if self.board.dragging or self.palette.pressed:
             self.palette.pressed = None
@@ -768,11 +836,14 @@ class Editor(QDialog):
         if self.board.stacks:
             self.board.fit()
 
+    def eventFilter(self, widget, event):
+        if widget is self.board and event.type() == QEvent.Type.Resize:
+            self.canvas_title.setVisible(event.size().width() >= 450)
+        return super().eventFilter(widget, event)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "example_button"):
-            self.history.setFixedHeight(max(48, min(120, (self.height()-420)//3)))
-            self.canvas_title.setVisible(self.width() >= 1020)
             self.fit_header()
 
     def fit_header(self):
@@ -965,8 +1036,13 @@ class Editor(QDialog):
             b.update()
             self.changed()
 
+        def add_caption(text):
+            caption = label(text, "muted")
+            caption.setWordWrap(True)
+            box.addWidget(caption)
+
         def choose(field, text, options, default):
-            box.addWidget(label(text, "muted"))
+            add_caption(text)
             c = combo(options)
             c.setObjectName(field)
             c.setCurrentIndex(c.findData(v.get(field, default)))
@@ -974,7 +1050,7 @@ class Editor(QDialog):
             box.addWidget(c)
 
         def number(field, text, default, limits=None):
-            box.addWidget(label(text, "muted"))
+            add_caption(text)
             n = QSpinBox()
             n.setObjectName(field)
             n.setRange(*(limits or LIMITS.get(field, (1, 99))))

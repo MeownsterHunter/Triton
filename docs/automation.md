@@ -45,7 +45,11 @@ The mode applies to all enabled rules. Open **Mode** to see what each option doe
 
 Open the **Rules** dropdown and select a rule to edit it. The second line shows its actions or branch count. The canvas shows just that rule and its branches. Switching rules keeps your draft edits. Use **↑** and **↓** to reorder the list. When several rules match at once, Triton starts them in list order. Select a rule and click **Delete rule** to remove it and its branches.
 
-Drag a step to move it and everything below it. Shift-drag moves just one condition or action. Drag empty space to pan, scroll to zoom, or click **Fit** to see the whole rule. Delete removes the selected step or the entire rule if you select its trigger. Use `Ctrl+Z` to undo and `Ctrl+Shift+Z` to redo.
+Drag the top edge of **Activity** to change its height or the left edge of the step settings to change their width. Triton remembers both sizes.
+
+Drag a step to move it and everything below it. Shift-drag moves just one condition or action. Drag empty space to pan, scroll to zoom, or click **Fit** to see the whole rule.
+
+To remove one step, select it and press **Delete** or drag it back onto **Step library**. The steps below it stay in the rule. Removing a branch header deletes that branch. Removing the trigger deletes the whole rule. Use `Ctrl+Z` to undo and `Ctrl+Shift+Z` to redo.
 
 **Apply** or `Ctrl+S` saves complete rules and their positions in your local profile. Closing the editor keeps unfinished edits until Triton quits. **File → Revert to saved rules** restores the last applied version. Rules work in the tray.
 

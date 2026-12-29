@@ -281,6 +281,79 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(self.auto.editor.board.stacks[0].pos, pos)
         self.assertEqual(self.auto.editor.compile_rules(), self.auto.rules)
 
+    def test_delete_selected_step_respects_focus_and_undo(self):
+        b, d = self.b, self.d
+        rule = Rule("low", "show", then=(Action("notify"),), name="Power")
+        b.load([rule], [[40, 40]])
+        field = d.config.widget().findChild(QSpinBox, "value")
+        field.setFocus()
+        QTest.keyClick(field, Qt.Key_Delete)
+        self.assertEqual(len(b.stacks), 1)
+        QTest.mouseClick(b, Qt.LeftButton, Qt.NoModifier, QPoint(80, 60 + HEIGHT))
+        d.rule_name.setFocus()
+        d.rule_name.setCursorPosition(0)
+        QTest.keyClick(d.rule_name, Qt.Key_Delete)
+        self.assertEqual(d.rule_name.text(), "ower")
+        self.assertEqual(len(b.active.blocks), 3)
+        d.fit_button.setFocus()
+        QTest.keyClick(d.fit_button, Qt.Key_Delete)
+        self.assertEqual([step.key for step in b.active.blocks], ["low", "notify"])
+        b.undo()
+        self.assertEqual([step.key for step in b.active.blocks], ["low", "show", "notify"])
+        QTest.mouseClick(b, Qt.LeftButton, Qt.NoModifier, QPoint(80, 60 + HEIGHT))
+        QTest.keyClick(b, Qt.Key_Delete)
+        self.assertEqual([step.key for step in b.active.blocks], ["low", "notify"])
+        b.select(None)
+        QTest.keyClick(b, Qt.Key_Delete)
+        self.assertEqual(len(b.active.blocks), 2)
+
+    def test_return_one_step_to_library_preserves_tail_and_other_rules(self):
+        b, d = self.b, self.d
+        rules = [Rule("dock", "show", then=(Action("notify"),)), Rule("low", "show")]
+        b.load(rules, [[40, 40], [360, 40]])
+        start = QPoint(80, 60 + HEIGHT)
+        def center(widget):
+            return b.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
+        self.drag(b, start, center(d.rule_selector))
+        self.assertEqual(d.compile_rules(), rules)
+        self.assertFalse(b.undo_log)
+        self.drag(b, start, center(d.library_title))
+        self.assertEqual(d.compile_rules(), [Rule("dock", "notify"), rules[1]])
+        self.assertEqual(len(b.undo_log), 1)
+        self.assertEqual(d.library_title.text().strip(), "Step library")
+        b.undo()
+        self.assertEqual(d.compile_rules(), rules)
+        b.undo(True)
+        self.assertEqual(d.compile_rules(), [Rule("dock", "notify"), rules[1]])
+        self.drag(b, QPoint(80, 60), center(b.remove_target))
+        self.assertEqual(d.compile_rules(), rules[1:])
+        b.undo()
+        self.assertEqual(d.compile_rules(), [Rule("dock", "notify"), rules[1]])
+
+    def test_library_drop_branch_and_cancel(self):
+        b, d = self.b, self.d
+        rule = Rule("dock", "notify")
+        b.load([rule])
+        b.add_branch()
+        self.drop_below(b.active.branches[1], "show")
+        b.fit()
+        start = ((b.active.branches[1].pos + QPointF(50, HEIGHT/2)) * b.scale + b.offset).toPoint()
+        end = b.mapFromGlobal(d.library_title.mapToGlobal(d.library_title.rect().center()))
+        QTest.mousePress(b, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(b, end)
+        self.assertIn("Delete branch", d.library_title.text())
+        QTest.keyClick(b, Qt.Key_Escape)
+        QTest.mouseRelease(b, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertFalse(b.over_remove)
+        self.assertEqual(len(b.active.branches), 2)
+        self.drag(b, start, end)
+        self.assertEqual(d.compile_rules(), [rule])
+        b.undo()
+        self.assertEqual(len(b.active.branches), 2)
+        b.drag_new("notify", QPointF(50, 50))
+        b.drop(QPointF(end))
+        self.assertEqual(len(b.active.branches), 2)
+
     def test_only_the_current_rule_can_receive_steps(self):
         b = self.b
         rules = [Rule("pickup", "show", grip="any", then=(Action("steam"),)),
@@ -417,6 +490,42 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(d.compile_rules(), [rules[-1]])
         d.undo_button.click()
         self.assertEqual([r.name for r in d.compile_rules()], names)
+
+    def test_resize_from_panel_edges_refits_and_remembers_without_rule_edits(self):
+        d, b = self.d, self.b
+        b.load([Rule("pickup", "show", then=(Action("notify"),))])
+        b.fit()
+        def resize(panel, start, delta):
+            QTest.mouseMove(panel, start)
+            QTest.mousePress(panel, Qt.LeftButton, Qt.NoModifier, start)
+            QTest.mouseMove(panel, start + delta)
+            QTest.mouseRelease(panel, Qt.LeftButton, Qt.NoModifier, start)
+            self.app.processEvents()
+        activity = d.activity_split.widget(1)
+        settings = d.settings_split.widget(1)
+        original = b.size()
+        resize(activity, QPoint(100, 3), QPoint(0, -90))
+        self.assertEqual(b.height(), original.height()-90)
+        resize(activity, QPoint(100, 3), QPoint(0, 30))
+        self.assertEqual(b.height(), original.height()-60)
+        resize(settings, QPoint(2, 100), QPoint(-140, 0))
+        self.assertEqual(b.width(), original.width()-140)
+        resize(settings, QPoint(2, 100), QPoint(40, 0))
+        self.assertEqual(b.width(), original.width()-100)
+        self.assertEqual((b.active.layout().center()*b.scale+b.offset).toPoint(), b.rect().center())
+        self.assertFalse(d.dirty)
+        sizes = settings.width(), activity.height()
+        d.close()
+        self.auto.open()
+        d = self.auto.editor
+        d.resize(1250, 826)
+        self.app.processEvents()
+        self.assertEqual((d.settings_split.sizes()[1], d.activity_split.sizes()[1]), sizes)
+        d.resize(924, 580)
+        self.app.processEvents()
+        self.assertEqual(d.size().toTuple(), (924, 580))
+        self.assertGreaterEqual(d.board.width(), 320)
+        self.assertGreaterEqual(d.board.height(), 210)
 
     def test_fitted_rule_stays_visible_above_activity_after_resize(self):
         rule = Rule("pickup", "display", then=(Action("workspace", workspace=2), Action("steam")))
