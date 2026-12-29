@@ -10,9 +10,9 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import QProcess, QSignalBlocker, QSize, Qt, QUrl, QTimer, Signal
-from PySide6.QtGui import QActionGroup, QColor, QFontMetrics, QDesktopServices, QShortcut
+from PySide6.QtGui import QActionGroup, QColor, QFontMetrics, QDesktopServices, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
-    QLineEdit, QStyle, QStyledItemDelegate, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+    QLineEdit, QStyle, QStyledItemDelegate, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QListView, QListWidget,
     QPushButton, QSpinBox, QSystemTrayIcon, QVBoxLayout, QWidget, QScrollArea, QMenu, QFrame, QSizePolicy,
 )
 
@@ -398,6 +398,13 @@ class RuleRow(QStyledItemDelegate):
 
     def paint(self, p, option, index):
         t = self.theme
+        if not index.isValid():
+            p.save()
+            p.setPen(QColor(t.soft))
+            p.drawText(option.rect.adjusted(10, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeading,
+                       self.parent().placeholderText())
+            p.restore()
+            return
         selected = option.state & QStyle.StateFlag.State_Selected
         hovered = option.state & QStyle.StateFlag.State_MouseOver
         rect = option.rect.adjusted(1, 1, -1, -1)
@@ -418,6 +425,47 @@ class RuleRow(QStyledItemDelegate):
             p.drawText(line, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeading,
                        p.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, line.width()))
         p.restore()
+
+
+class RuleSelector(QComboBox):
+    """Keep one summary in the sidebar and scroll the rest in the popup."""
+
+    def __init__(self, theme):
+        super().__init__()
+        self.setObjectName("ruleSelector")
+        self.theme = theme
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMaxVisibleItems(6)
+        view = QListView()
+        view.setMinimumWidth(344)
+        view.setUniformItemSizes(True)
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        view.setMouseTracking(True)
+        self.setView(view)
+        self.setItemDelegate(RuleRow(self, theme))
+        self.setLabelDrawingMode(QComboBox.LabelDrawingMode.UseDelegate)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        t = self.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        x = 16 if rtl else self.width() - 16
+        y = self.height() // 2
+        edge = x + 15 if rtl else x - 15
+        p.setPen(QColor(t.control_edge))
+        p.drawLine(edge, 9, edge, self.height() - 9)
+        p.setPen(QPen(QColor(t.text if self.isEnabled() else t.dim), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        dy = -2 if self.view().isVisible() else 2
+        p.drawLine(x - 5, y - dy, x, y + dy)
+        p.drawLine(x, y + dy, x + 5, y - dy)
+        p.end()
+
+    def wheelEvent(self, event):
+        # Scrolling over the sidebar must not switch the rule being edited.
+        event.ignore()
 
 
 class Editor(QDialog):
@@ -448,8 +496,14 @@ class Editor(QDialog):
                 border-color:{t.left}; font-weight:700; padding:7px 16px; }}
             QPushButton#test {{ background:{t.selected}; color:{t.selected_text}; border-color:{t.selected_edge}; font-weight:700; }}
             QPushButton:disabled {{ color:{t.dim}; background:{t.panel}; border-color:{t.edge}; }}
+            QComboBox#ruleSelector {{ padding:0; min-height:48px; max-height:48px; combobox-popup:0; }}
+            QComboBox#ruleSelector:hover,QComboBox#ruleSelector:on {{ border-color:{t.focus_edge}; }}
+            QComboBox#ruleSelector::drop-down {{ width:30px; border:none; }}
+            QComboBox#ruleSelector::down-arrow {{ image:none; }}
+            QComboBox#ruleSelector QListView {{ background:{t.panel}; border:1px solid {t.control_edge}; padding:3px; }}
             QListWidget {{ background:{t.panel}; border:none; }}
             QListWidget::item {{ padding:3px 0px; font-size:12px; }}
+            QListWidget::item:selected {{ background:{t.selected}; color:{t.selected_text}; border-radius:4px; }}
             QScrollArea, QScrollArea > QWidget > QWidget {{ border:0; background:{t.panel}; }}
             QScrollBar:vertical {{ width:8px; background:{t.panel}; }}
             QScrollBar::handle:vertical {{ background:{t.control_edge}; min-height:22px; border-radius:4px; }}
@@ -511,13 +565,10 @@ class Editor(QDialog):
         self.rule_toolbar = row(self.list_title, None, self.move_up, self.move_down)
         rules.addLayout(self.rule_toolbar)
         self.rules_layout = rules
-        self.rule_list = QListWidget()
-        self.rule_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.rule_list.setItemDelegate(RuleRow(self.rule_list, t))
-        self.rule_list.setMouseTracking(True)
-        self.rule_list.currentRowChanged.connect(self.open_rule)
-        self.rule_list.itemClicked.connect(self.reselect_rule)
-        rules.addWidget(self.rule_list)
+        self.rule_selector = RuleSelector(t)
+        self.rule_selector.currentIndexChanged.connect(self.open_rule)
+        self.rule_selector.activated.connect(self.reselect_rule)
+        rules.addWidget(self.rule_selector)
         sidebar.addWidget(rules_panel)
         left, lib = panel()
         left.setFixedWidth(236)
@@ -629,7 +680,8 @@ class Editor(QDialog):
         self.export_file_action.setText(tr("Export JSON…"))
         self.example_action.setText(tr("Add example rule"))
         self.revert_action.setText(tr("Revert to saved rules"))
-        self.rule_list.setAccessibleName(tr("Rules"))
+        self.rule_selector.setAccessibleName(tr("Rules"))
+        self.rule_selector.setPlaceholderText(tr("New rule"))
         self.list_title.setText(" " + tr("Rules"))
         self.library_title.setText("    " + tr("Step library"))
         self.activity_title.setText(tr("Activity"))
@@ -680,7 +732,8 @@ class Editor(QDialog):
             self.test.setText("■   " + tr("Stop simulation"))
             self.simulation_message()
             for step, (stack, index) in enumerate(self.play_path[:self.step_index], 1):
-                self.history.item(self.step_index-step).setText(self.simulation_step(step, stack, index))
+                self.history.item(step-1).setText(self.simulation_step(step, stack, index))
+            self.history.scrollToBottom()
         else:
             self.refresh_history()
             self.mode_changed()
@@ -720,7 +773,6 @@ class Editor(QDialog):
         if hasattr(self, "example_button"):
             self.history.setFixedHeight(max(48, min(120, (self.height()-420)//3)))
             self.canvas_title.setVisible(self.width() >= 1020)
-            self.resize_rules()
             self.fit_header()
 
     def fit_header(self):
@@ -735,10 +787,6 @@ class Editor(QDialog):
             text = "•" if self.dirty else ""
         self.live_label.setText(text)
         self.live_label.setToolTip(self.full_status)
-
-    def resize_rules(self):
-        rows = max(2, min(4, (self.height()-415)//85))
-        self.rule_list.setFixedHeight(48 * min(self.rule_list.count(), rows))
 
     def tell(self, text):
         self.feedback.setText(text[:180])
@@ -762,24 +810,23 @@ class Editor(QDialog):
         b = self.board
         active = b.active
         row = b.stacks.index(active) if active else -1
-        with QSignalBlocker(self.rule_list):
-            while self.rule_list.count() > len(b.stacks):
-                self.rule_list.takeItem(self.rule_list.count()-1)
+        selector = self.rule_selector
+        with QSignalBlocker(selector):
+            while selector.count() > len(b.stacks):
+                selector.removeItem(selector.count()-1)
             for i, stack in enumerate(b.stacks):
                 name, detail = stack.summary()
                 if stack.blocks and not stack.blocks[0].values.get("enabled", True):
                     detail = tr("Disabled") + "  ·  " + detail
-                if i == self.rule_list.count():
-                    self.rule_list.addItem(name)
-                item = self.rule_list.item(i)
-                item.setText(name)
-                item.setData(Qt.ItemDataRole.UserRole, detail)
-                item.setToolTip(f"{name}\n{detail}")
-            self.rule_list.setCurrentRow(row)
-            if row >= 0:
-                self.rule_list.scrollToItem(self.rule_list.item(row))
-        self.resize_rules()
-        self.rule_list.setVisible(bool(b.stacks))
+                if i == selector.count():
+                    selector.addItem(name, detail)
+                else:
+                    selector.setItemText(i, name)
+                    selector.setItemData(i, detail)
+                selector.setItemData(i, f"{name}\n{detail}", Qt.ItemDataRole.ToolTipRole)
+            selector.setCurrentIndex(row)
+        selector.setEnabled(bool(b.stacks))
+        selector.setToolTip(selector.currentData(Qt.ItemDataRole.ToolTipRole) or "")
         self.move_up.setEnabled(row > 0)
         self.move_down.setEnabled(0 <= row < len(b.stacks)-1)
         name = active.name if active else ""
@@ -800,12 +847,12 @@ class Editor(QDialog):
             self.stop_test()
             self.board.focus_rule(self.board.stacks[row])
 
-    def reselect_rule(self, item):
+    def reselect_rule(self, row):
         if self.board.selected != (self.board.active, 0):
-            self.open_rule(self.rule_list.row(item))
+            self.open_rule(row)
 
     def move_rule(self, delta):
-        row = self.rule_list.currentRow()
+        row = self.rule_selector.currentIndex()
         self.board.move_rule(row, row+delta)
 
     def remove_selection(self):
@@ -1007,8 +1054,20 @@ class Editor(QDialog):
         box.addStretch()
 
     def refresh_history(self):
+        if self.timer.isActive() and self.demo:
+            self.stop_test()
+            self.tell(tr("Simulation stopped."))
         self.history.clear()
-        self.history.addItems(self.owner.history or [tr("No events yet")])
+        rows = self.owner.history
+        if rows:
+            self.history.addItems(rows[::-1])
+            self.select_latest_event()
+        else:
+            self.history.addItem(tr("No events yet"))
+
+    def select_latest_event(self):
+        self.history.setCurrentRow(self.history.count()-1)
+        self.history.scrollToBottom()
 
     def stop_test(self):
         self.timer.stop()
@@ -1074,8 +1133,8 @@ class Editor(QDialog):
         stack, index = self.play_path[self.step_index]
         self.board.playing = (stack, index)
         if self.demo:
-            self.history.insertItem(0, self.simulation_step(self.step_index+1, stack, index))
-            self.history.scrollToTop()
+            self.history.addItem(self.simulation_step(self.step_index+1, stack, index))
+            self.select_latest_event()
         self.step_index += 1
         self.board.update()
 

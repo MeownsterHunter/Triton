@@ -101,9 +101,12 @@ class Desktop(unittest.TestCase):
             self.assertIn(tr.tr("Preview"), d.history.item(0).text())
             self.assertIn(rule.trigger, d.history.item(0).text())
         d.run_test()
+        d.advance()
         w.change_language("es")
         self.assertTrue(d.timer.isActive())
-        self.assertIn(d.board.active.blocks[0].title, d.history.item(0).text())
+        for row in range(2):
+            self.assertIn(d.board.active.blocks[row].title, d.history.item(row).text())
+        self.assertEqual(d.history.currentRow(), 1)
         d.stop_test()
 
     def test_space_keeps_input_automation_and_3d_live(self):

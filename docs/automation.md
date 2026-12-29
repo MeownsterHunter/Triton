@@ -25,6 +25,8 @@ Lifting the controller off the Puck leaves the USB connection intact, so it won'
 
 ## Choose a mode
 
+Activity shows events in the order they happen, with the latest entry at the bottom.
+
 The mode applies to all enabled rules. Open **Mode** to see what each option does. If you choose a different mode, the current one stays active until you click **Apply**.
 
 | Mode | What happens | When to use it |
@@ -41,7 +43,7 @@ The mode applies to all enabled rules. Open **Mode** to see what each option doe
 4. **Simulate rule** simulates a match and highlights each step. It sends no commands. Existing Live rules continue to run.
 5. Choose **Preview** and click **Apply** to save your rules and watch real controller events in **Activity**. Select **Live** and **Apply** when you want the actions to run. **Stop now** immediately switches saved rules off, even with an unfinished draft.
 
-Select a rule under **Rules** to edit it. The canvas shows just that rule and its branches. Switching rules keeps your draft edits. Use **↑** and **↓** to reorder the list. When several rules match at once, Triton starts them in list order. Select a rule and click **Delete rule** to remove it and its branches.
+Open the **Rules** dropdown and select a rule to edit it. The second line shows its actions or branch count. The canvas shows just that rule and its branches. Switching rules keeps your draft edits. Use **↑** and **↓** to reorder the list. When several rules match at once, Triton starts them in list order. Select a rule and click **Delete rule** to remove it and its branches.
 
 Drag a step to move it and everything below it. Shift-drag moves just one condition or action. Drag empty space to pan, scroll to zoom, or click **Fit** to see the whole rule. Delete removes the selected step or the entire rule if you select its trigger. Use `Ctrl+Z` to undo and `Ctrl+Shift+Z` to redo.
 

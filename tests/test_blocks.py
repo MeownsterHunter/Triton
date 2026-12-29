@@ -160,6 +160,9 @@ class CanvasTests(unittest.TestCase):
             for index in range(3):
                 self.d.advance()
                 self.assertEqual(self.b.playing, (lane, index))
+            self.assertEqual(self.d.history.count(), 4)
+            for row, block in enumerate([root.blocks[0], *lane.blocks]):
+                self.assertIn(block.title, self.d.history.item(row).text())
             self.d.advance()
             send.assert_not_called()
         self.b.select((lane, 0))
@@ -300,22 +303,66 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(len(b.stacks), 2)
         self.assertIn("New rule", self.d.feedback.text())
 
+    def test_rule_dropdown_keeps_sidebar_fixed_and_scrolls_to_last_rule(self):
+        d, b, picker = self.d, self.b, self.d.rule_selector
+        d.resize(924, 580)
+        self.app.processEvents()
+        baseline = d.library_title.mapTo(d, QPoint()).y()
+        self.assertFalse(picker.isEnabled())
+        rules = [Rule("low", "notify", value=i, name=f"Alert {i}") for i in range(1, 100)]
+        rules.append(Rule("dock", "notify", name="x"*64, enabled=False))
+        for count in (1, 2, 100):
+            b.load(rules[:count])
+            self.app.processEvents()
+            self.assertEqual(picker.count(), count)
+            self.assertEqual(d.library_title.mapTo(d, QPoint()).y(), baseline)
+        picker.showPopup()
+        self.app.processEvents()
+        view = picker.view()
+        self.assertTrue(view.isVisible())
+        self.assertLessEqual(view.viewport().height(), 6 * view.sizeHintForRow(0))
+        self.assertGreater(view.verticalScrollBar().maximum(), 0)
+        QTest.keyClick(view, Qt.Key_End)
+        QTest.keyClick(view, Qt.Key_Return)
+        self.app.processEvents()
+        self.assertIs(b.active, b.stacks[-1])
+        self.assertEqual(d.rule_name.text(), "x"*64)
+        self.assertIn("Disabled", picker.toolTip())
+        self.assertEqual(d.library_title.mapTo(d, QPoint()).y(), baseline)
+
+    def test_rule_dropdown_keeps_identical_triggers_distinct_and_reselects_root(self):
+        b, picker = self.b, self.d.rule_selector
+        b.load([Rule("pickup", "notify"), Rule("pickup", "show")])
+        self.assertEqual(picker.itemText(0), picker.itemText(1))
+        self.assertNotEqual(picker.itemData(0), picker.itemData(1))
+        for _ in range(2):
+            picker.showPopup()
+            self.app.processEvents()
+            view = picker.view()
+            point = view.visualRect(picker.model().index(1, 0)).center()
+            QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=point)
+            self.app.processEvents()
+            self.assertIs(b.active, b.stacks[1])
+            self.assertEqual(b.selected, (b.active, 0))
+            b.select((b.active, 1))
+        self.assertFalse(self.d.dirty)
+
     def test_select_name_reorder_delete_and_restore(self):
         d, b = self.d, self.b
         b.load([Rule("dock", "notify", name="Charging")])
         d.new_button.click()
         self.assertFalse(b.visible_roots())
-        self.assertEqual(d.rule_list.currentRow(), -1)
+        self.assertEqual(d.rule_selector.currentIndex(), -1)
         self.assertEqual(d.rule_name.text(), "")
         self.drag_step("show")
         self.assertEqual(len(b.stacks), 1)
         QTest.keyClicks(d.rule_name, "Power")
-        self.assertEqual(d.rule_list.item(1).text(), "Power")
-        d.rule_list.setCurrentRow(0)
+        self.assertEqual(d.rule_selector.itemText(1), "Power")
+        d.rule_selector.setCurrentIndex(0)
         self.assertEqual(d.rule_name.text(), "Charging")
         d.save()
         self.assertIn("trigger", d.feedback.text())
-        self.assertEqual(d.rule_list.currentRow(), 1)
+        self.assertEqual(d.rule_selector.currentIndex(), 1)
         self.assertEqual(d.rule_name.text(), "Power")
         self.drag_step("low")
         self.drag_step("show", 1)
@@ -323,7 +370,7 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(b.visible_roots(), [b.stacks[0]])
         self.assertFalse(d.move_up.isEnabled())
         self.assertTrue(d.move_down.isEnabled())
-        d.rule_list.setCurrentRow(1)
+        d.rule_selector.setCurrentIndex(1)
         self.assertIs(b.active, b.stacks[1])
         self.assertEqual(d.delete_button.text(), "Delete rule")
         d.delete_button.click()
@@ -339,11 +386,11 @@ class CanvasTests(unittest.TestCase):
         d = self.auto.editor
         self.assertEqual([s.name for s in d.board.stacks], ["Power", "On dock"])
         d.move_down.click()
-        self.assertEqual(d.rule_list.currentRow(), 1)
+        self.assertEqual(d.rule_selector.currentIndex(), 1)
         self.assertEqual(d.rule_name.text(), "Power")
         d.delete_button.click()
         d.delete_button.click()
-        self.assertEqual(d.rule_list.count(), 0)
+        self.assertEqual(d.rule_selector.count(), 0)
         self.assertFalse(d.board.visible_roots())
         self.assertEqual(d.rule_name.text(), "")
 
@@ -351,8 +398,8 @@ class CanvasTests(unittest.TestCase):
         d, b = self.d, self.b
         b.load([Rule("lost", "show"), Rule("chord", "notify", branch_group=2, second="A"),
                 Rule("chord", "show", branch_group=2, second="B")])
-        self.assertEqual(d.rule_list.count(), 2)
-        d.rule_list.setCurrentRow(1)
+        self.assertEqual(d.rule_selector.count(), 2)
+        d.rule_selector.setCurrentIndex(1)
         QTest.keyClicks(d.rule_name, "Combos")
         d.move_up.click()
         self.assertEqual(len(b.active.branches), 2)
@@ -397,11 +444,11 @@ class CanvasTests(unittest.TestCase):
         self.drag_step("low")
         self.drag_step("battery", 1)
         self.assertEqual([s.blocks[0].key for s in self.b.stacks], ["pickup", "low"])
-        self.d.rule_list.setCurrentRow(0)
+        self.d.rule_selector.setCurrentIndex(0)
         self.d.mode.setCurrentText("Live")
         self.d.save()
         self.assertIn("Add an action", self.d.feedback.text())
-        self.assertEqual(self.d.rule_list.currentRow(), 1)
+        self.assertEqual(self.d.rule_selector.currentIndex(), 1)
         self.assertEqual(self.auto.mode, "Preview")
         self.assertEqual(self.auto.rules, before)
 
@@ -431,16 +478,46 @@ class CanvasTests(unittest.TestCase):
 
     def test_simulation_highlights_each_step_without_dispatch(self):
         self.d.example()
+        history = self.d.history
+        history.setFixedHeight(48)
+        self.app.processEvents()
         with patch.object(self.auto, "dispatch") as dispatch:
             self.d.test.click()
             for i in range(4):
                 self.assertEqual(self.b.playing, (self.b.stacks[0], i))
-                self.assertIn(self.b.stacks[0].blocks[i].title, self.d.history.item(0).text())
+                self.assertEqual(history.count(), i+1)
+                self.assertEqual(history.currentRow(), i)
+                self.assertTrue(history.item(i).isSelected())
+                self.assertIn(self.b.stacks[0].blocks[i].title, history.item(i).text())
+                self.assertEqual(history.verticalScrollBar().value(), history.verticalScrollBar().maximum())
                 self.d.advance()
             self.assertIsNone(self.b.playing)
             self.assertFalse(self.d.timer.isActive())
             dispatch.assert_not_called()
             self.assertEqual(self.auto.mode, "Off")
+
+    def test_activity_shows_last_twelve_results_in_time_order(self):
+        history = self.d.history
+        for i in range(13):
+            self.auto.record("Preview" if i < 12 else "Sent", Rule("low", "notify", name=f"Alert {i:02}"))
+        self.assertEqual(history.count(), 12)
+        for row in range(12):
+            self.assertIn(f"Alert {row+1:02}", history.item(row).text())
+        self.assertIn("Preview", history.item(0).text())
+        self.assertIn("Sent", history.item(11).text())
+        self.assertEqual(history.currentRow(), 11)
+        self.assertGreater(history.verticalScrollBar().maximum(), 0)
+        self.assertEqual(history.verticalScrollBar().value(), history.verticalScrollBar().maximum())
+
+    def test_preview_replacing_simulation_stays_visible_on_retranslation(self):
+        self.d.example()
+        self.d.run_test()
+        self.d.advance()
+        self.auto.record("Preview", Rule("low", "notify", name="Battery alert"))
+        self.d.retranslate()
+        self.assertFalse(self.d.timer.isActive())
+        self.assertEqual(self.d.history.count(), 1)
+        self.assertIn("Battery alert", self.d.history.item(0).text())
 
     def test_stop_and_reopen_an_unfinished_draft(self):
         self.d.example()
