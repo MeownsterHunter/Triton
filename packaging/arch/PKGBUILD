@@ -7,7 +7,7 @@ arch=('any')
 url='https://github.com/MeownsterHunter/Triton'
 license=('GPL-3.0-only' 'CC-BY-NC-SA-4.0' 'OFL-1.1')
 depends=('python' 'pyside6' 'udev')
-_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/8aad90cd07e1f8deb9f1e4381b236092766e1e46"
+_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/a15d2c8d2fa28e37102d527999467516cb892dab"
 source=(
     "${_raw}/Triton.py"
     "${_raw}/controller_view.py"
