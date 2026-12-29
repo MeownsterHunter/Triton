@@ -7,7 +7,7 @@ arch=('any')
 url='https://github.com/MeownsterHunter/Triton'
 license=('GPL-3.0-only' 'CC-BY-NC-SA-4.0' 'OFL-1.1')
 depends=('python' 'pyside6' 'udev')
-_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/377dab776696f1d992412a612ea83f48c696edfe"
+_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/55db8caa2c9a1bf94866a35c4d99aeefca42c21d"
 source=(
     "${_raw}/Triton.py"
     "${_raw}/controller_view.py"
@@ -91,7 +91,7 @@ sha256sums=(
     '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
     'e7b6bb0f87edb92d3338e94a5c6db62bcb7acc329efbc1f22edc3be811b1d1f3'
     '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
-    'ffca1af61a8c7e84089c080db1355d524a9bba729708c6c7e4c0d80f7c376a9d'
+    '42d3c62fa626c4e494e385b87aa7da8990a3626eef71081d5de479af8a5bc9c7'
     '6cd167b4f86465e1c3d6502049b5c726515b71918401a1807a0427a1107d69f9'
     '91d196194e29c314c684872d993d7c72d562399fbcaac033752f4325e057e8c7'
     '4c6da030663f8e4ba4a1b81c38fe7074180019147ddd2b908e6913c991520cca'
