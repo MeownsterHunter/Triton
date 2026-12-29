@@ -269,6 +269,17 @@ class CanvasTests(unittest.TestCase):
             board.delete()
             self.assertEqual(len(board.stacks[0].blocks), 1)
 
+    def test_disconnect_uses_the_controller_label_across_the_editor(self):
+        self.drag_step("lost")
+        self.drag_step("notify", 1)
+        label = "Controller Disconnected"
+        self.assertEqual(LABELS["lost"], label)
+        self.assertEqual(self.b.active.blocks[0].title, label)
+        self.assertEqual(self.d.rule_selector.currentText(), label)
+        rule, = self.d.compile_rules()
+        self.assertEqual(rule.event, "lost")
+        self.assertEqual(rule.trigger, label)
+
     def test_palette_drag_and_save(self):
         for i, k in enumerate(("pickup", "grip", "notify")):
             self.drag_step(k, i)

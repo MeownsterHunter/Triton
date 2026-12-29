@@ -96,9 +96,9 @@ On Windows, run the PowerShell command for your download. Compare the result wit
 
 ```powershell
 # Setup wizard
-Get-FileHash .\Triton-0.1.4-windows-x86_64-setup.exe -Algorithm SHA256
+Get-FileHash .\Triton-0.1.5-windows-x86_64-setup.exe -Algorithm SHA256
 # Portable ZIP
-Get-FileHash .\Triton-0.1.4-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\Triton-0.1.5-windows-x86_64.zip -Algorithm SHA256
 ```
 
 If the values differ, discard the download.

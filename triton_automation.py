@@ -9,7 +9,7 @@ EVENTS = {
     "pickup": mark("Pickup · either grip"),
     "dock": mark("Docked with power"),
     "low": mark("Battery"),
-    "lost": mark("Controller disconnected"),
+    "lost": mark("Controller Disconnected"),
     "puck_unplugged": mark("Puck unplugged"),
     "chord": mark("Hold two buttons"),
 }

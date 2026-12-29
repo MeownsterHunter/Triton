@@ -66,7 +66,7 @@ All branches share the trigger’s enabled setting and cooldown duration. Each p
 - **Lift from Puck** requires powered dock contact. Set the minimum dock time, the delay after removal and how long to wait for fresh grip data. Choose either grip, both, the left, the right or no grip requirement. Left and right also accept both hands. Redocking cancels a pending pickup.
 - **Dock with power** requires Puck contact and at least 4 V from the controller. It works with a full battery.
 - **Battery** runs an action when charge **Falls to** a percentage (1–99%) or **Rises to** one (1–100%). For example, notify at 20% on discharge or 100% on charge. The rule waits for charge to move back three percentage points or reach the opposite limit before it can fire again.
-- **Disconnect** includes controller sleep and loss of input reports.
+- **Controller Disconnected** fires when a connected controller goes to sleep or stops sending input reports for about a second. Use **Puck unplugged** to detect removal of the USB receiver.
 - **Puck unplugged** detects removal of the last USB Puck. Use [a repeating notification](#get-a-reminder-if-you-unplug-the-puck) without conditions.
 - **Button combo** uses a configurable hold time on one controller. Steam still receives both buttons.
 

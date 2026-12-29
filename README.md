@@ -6,11 +6,11 @@ Check for stick drift or a weak Puck signal. Set Triton to alert you at **20% ba
 
 ## Download and install
 
-| Download v0.1.4 | How to install |
+| Download v0.1.5 | How to install |
 | --- | --- |
 | **[Windows installer (.exe)][setup]** | Run the installer, then open **Triton** from the Start menu. |
 | [Windows portable (.zip)][portable] | Right-click the ZIP and choose **Extract All**. Open the **Triton** folder and run `Triton.exe`. |
-| [Arch Linux package][arch] | In your download folder, run `sudo pacman -U ./triton-monitor-0.1.4-1-any.pkg.tar.zst`. Reconnect the Puck or cable, then open **Triton** from the app menu. |
+| [Arch Linux package][arch] | In your download folder, run `sudo pacman -U ./triton-monitor-0.1.5-1-any.pkg.tar.zst`. Reconnect the Puck or cable, then open **Triton** from the app menu. |
 
 [Release notes][release] · [All releases][releases] · [Checksums][checksums] · [Verify a download](docs/guide.md#verify-a-download)
 
@@ -48,9 +48,9 @@ Triton is an unofficial hardware monitoring utility. Sensor readings and diagnos
 
 </details>
 
-[setup]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.4/Triton-0.1.4-windows-x86_64-setup.exe
-[portable]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.4/Triton-0.1.4-windows-x86_64.zip
-[arch]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.4/triton-monitor-0.1.4-1-any.pkg.tar.zst
-[release]: https://github.com/MeownsterHunter/Triton/releases/tag/v0.1.4
+[setup]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.5/Triton-0.1.5-windows-x86_64-setup.exe
+[portable]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.5/Triton-0.1.5-windows-x86_64.zip
+[arch]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.5/triton-monitor-0.1.5-1-any.pkg.tar.zst
+[release]: https://github.com/MeownsterHunter/Triton/releases/tag/v0.1.5
 [releases]: https://github.com/MeownsterHunter/Triton/releases
-[checksums]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.4/SHA256SUMS
+[checksums]: https://github.com/MeownsterHunter/Triton/releases/download/v0.1.5/SHA256SUMS

@@ -73,7 +73,7 @@ from automation_ui import Automations
 from desktop_runtime import Instance, login
 from triton_automation import Reading
 
-VERSION = "0.1.5alpha4"
+VERSION = "0.1.5"
 AFFILIATION = mark("Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project.")
 TRADEMARKS = mark("Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners.")
 HARDWARE_NOTICE = mark("Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk.")

@@ -13,7 +13,7 @@ from triton_automation import ACTIONS, BUTTONS, EVENTS, GRIPS, SOURCES, Action, 
 
 CONDITIONS = {"grip": mark("Grip contact"), "source": mark("Connection"), "battery": mark("Battery level")}
 LABELS = {"with": mark("Combo branch"), "branch": mark("Branch"), **EVENTS, **CONDITIONS, **ACTIONS, "pickup": mark("Lift from Puck"), "dock": mark("Dock with power"),
-          "lost": mark("Disconnect"), "chord": mark("Button combo"), "workspace": mark("Focus workspace"),
+          "chord": mark("Button combo"), "workspace": mark("Focus workspace"),
           "steam": mark("Steam Big Picture"), "wake": mark("Wake + Big Picture")}
 GROUPS = [(mark("Rule triggers"), EVENTS, "left"), (mark("Conditions"), CONDITIONS, "right"),
           (mark("Actions"), ACTIONS, "third")]
@@ -54,7 +54,7 @@ class Block:
             path = Path(v.get("path", ""))
             return tr("Launch {app}", app=path.name) if path.name else tr("Choose app")
         return {"pickup": tr("Lifted from Puck"), "dock": tr("Docked with power"),
-                "lost": tr("Disconnected"), "steam": tr("Open Steam Big Picture")}.get(k, tr(LABELS[k]))
+                "steam": tr("Open Steam Big Picture")}.get(k, tr(LABELS[k]))
 
 
 def check_order(blocks):
@@ -331,8 +331,8 @@ def paint_step(p, theme, block, index, total, selected, running, unavailable, fo
     if key == "puck_unplugged":
         # Keep the interval visible even when a translated trigger name is long.
         elide = Qt.TextElideMode.ElideMiddle
-        if p.fontMetrics().horizontalAdvance(title) > WIDTH-78:
-            p.setFont(font(12))
+    if key in ("puck_unplugged", "lost") and p.fontMetrics().horizontalAdvance(title) > WIDTH-78:
+        p.setFont(font(12))
     p.drawText(QRectF(40, 20, WIDTH-78, 21), LEFT,
                p.fontMetrics().elidedText(title, elide, WIDTH-78))
 
@@ -403,8 +403,14 @@ class Palette(QWidget):
                         p.drawEllipse(QPointF(rect.right()+x, rect.center().y()+y), 1, 1)
             glyph(p, key, QPointF(26, rect.center().y()), t.dim if disabled else color_for(key, t))
             p.setPen(QColor(t.dim if disabled else t.text))
-            text = p.fontMetrics().elidedText(tr(LABELS[key]), Qt.TextElideMode.ElideRight, int(rect.width()-59))
+            title = tr(LABELS[key])
+            width = int(rect.width()-59)
+            p.save()
+            if key == "lost" and p.fontMetrics().horizontalAdvance(title) > width:
+                p.setFont(font(12, 400))
+            text = p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, width)
             p.drawText(rect.adjusted(36, 0, -23, 0), LEFT, text)
+            p.restore()
         p.end()
 
     def leaveEvent(self, event):
