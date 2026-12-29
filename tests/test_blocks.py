@@ -491,6 +491,30 @@ class CanvasTests(unittest.TestCase):
         d.undo_button.click()
         self.assertEqual([r.name for r in d.compile_rules()], names)
 
+    def test_pane_drag_keeps_settings_writes_out_of_the_render_loop(self):
+        d = self.d
+        save = self.auto.window.settings.setValue
+        save.reset_mock()
+        for split, start, delta in (
+            (d.activity_split, QPoint(100, 3), QPoint(0, -10)),
+            (d.settings_split, QPoint(3, 100), QPoint(-10, 0)),
+        ):
+            pane = split.widget(1)
+            initial = split.sizes()[1]
+            QTest.mousePress(pane, Qt.LeftButton, Qt.NoModifier, start)
+            for step in range(1, 9):
+                QTest.mouseMove(pane, start + delta)
+                self.app.processEvents()
+                self.assertEqual(split.sizes()[1], initial + 10 * step)
+                save.assert_not_called()
+            QTest.mouseRelease(pane, Qt.LeftButton, Qt.NoModifier, start)
+        save.assert_not_called()
+        height, width = d.activity_split.sizes()[1], d.settings_split.sizes()[1]
+        d.close()
+        self.assertEqual(save.call_count, 2)
+        save.assert_any_call("automation/activityHeight", height)
+        save.assert_any_call("automation/settingsWidth", width)
+
     def test_resize_from_panel_edges_refits_and_remembers_without_rule_edits(self):
         d, b = self.d, self.b
         b.load([Rule("pickup", "show", then=(Action("notify"),))])

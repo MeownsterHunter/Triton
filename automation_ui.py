@@ -482,10 +482,21 @@ class PaneSplitter(QSplitter):
         pane.installEventFilter(self)
         self.setStretchFactor(0, 1)
         self.setStretchFactor(1, 0)
-        settings = owner.window.settings
-        size = settings.value(key, default, type=int)
-        self.setSizes([1000, size if size > 0 else default])
-        self.splitterMoved.connect(lambda: settings.setValue(key, self.sizes()[1]))
+        self.settings = owner.window.settings
+        self.key = key
+        self.saved_size = self.settings.value(key, default, type=int)
+        self.preferred_size = self.saved_size
+        self.setSizes([1000, self.saved_size if self.saved_size > 0 else default])
+        self.splitterMoved.connect(self.remember_size)
+
+    def remember_size(self):
+        # Keep disk I/O out of the drag and ignore automatic resizing by the window.
+        self.preferred_size = self.sizes()[1]
+
+    def save_size(self):
+        if self.preferred_size != self.saved_size:
+            self.settings.setValue(self.key, self.preferred_size)
+            self.saved_size = self.preferred_size
 
     def axis(self, point):
         return point.x() if self.horizontal else point.y()
@@ -680,6 +691,8 @@ class Editor(QDialog):
         center.addWidget(self.activity_split, 1)
         self.settings_split = PaneSplitter(Qt.Orientation.Horizontal, workspace, right, owner,
                                            "automation/settingsWidth", 272)
+        self.finished.connect(self.activity_split.save_size)
+        self.finished.connect(self.settings_split.save_size)
         main.addWidget(self.settings_split, 1)
         self.board.installEventFilter(self)
         root.addLayout(main, 1)
