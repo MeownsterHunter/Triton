@@ -193,13 +193,13 @@ class Automations:
             job.stop()
             self.record(result, rule)
 
-    def step(self, now, readings):
+    def step(self, now, readings, *, puck_present=None):
         if self.engine is None:
             return
         for rule, (_, source) in list(self.pending.items()):
             if rule.event == "pickup" and (source not in readings or readings[source].contact == "Docked"):
                 self.finish(rule, mark("Cancelled"))
-        for rule in self.engine.step(now, readings):
+        for rule in self.engine.step(now, readings, puck_present=puck_present):
             result = mark("Preview")
             if self.mode == "Live":
                 try:
@@ -315,6 +315,7 @@ HELP = {
     "pickup": mark("Starts when the controller leaves a powered Puck. Grip contact is optional."),
     "dock": mark("Puck contact and a fresh reading of at least 4 V confirm docking."),
     "lost": mark("Includes sleep and interrupted reports."),
+    "puck_unplugged": mark("Get an alert when you unplug the last USB Puck. Reminders stop when you reconnect one."),
     "low": mark("Runs once when charge reaches or passes the percentage in the selected direction."),
     "chord": mark("Hold both buttons on the same controller. Steam still receives them."),
     "grip": mark("Attach under Lift from Puck. Left or right also matches both hands."),
@@ -894,7 +895,7 @@ class Editor(QDialog):
             return
         stack, idx = b.selected
         shared = b.root(stack)
-        self.branch_button.setEnabled(shared.blocks[0].key in EVENTS)
+        self.branch_button.setEnabled(shared.blocks[0].key in EVENTS and shared.blocks[0].key != "puck_unplugged")
         self.test.setEnabled(not stack.branches)
         if not self.timer.isActive():
             self.test.setText("▶   " + tr("Simulate branch") if shared is not stack else "▶   " + tr("Simulate rule"))
@@ -993,7 +994,9 @@ class Editor(QDialog):
             program.setWordWrap(True)
             box.addWidget(program)
             box.addWidget(button(tr("Choose application…"), browse))
-        if k in EVENTS:
+        if k == "puck_unplugged":
+            number("repeat_minutes", tr("Repeat every (minutes)"), Rule.repeat_minutes)
+        elif k in EVENTS:
             number("cooldown_ms", tr("Cooldown"), 2000)
         hint = tr(HELP[k])
         if stack.branches:

@@ -38,6 +38,8 @@ class Block:
             return tr(SOURCES[source], slot=source)
         if k == "battery":
             return tr("Battery ≥ {value}%", value=v.get("minimum", 20))
+        if k == "puck_unplugged":
+            return tr("Puck unplugged · {minutes} min", minutes=v.get("repeat_minutes", Rule.repeat_minutes))
         if k == "low":
             return battery_title(v.get("value", 15), v.get("rising", False))
         if k == "with":
@@ -66,6 +68,8 @@ def check_order(blocks):
             return False
         last = rank
         seen.add(b.key)
+    if blocks[0].key == "puck_unplugged":
+        return len(blocks) == 1 or (len(blocks) == 2 and blocks[1].key == "notify")
     if seen.intersection(EVENTS):
         if "grip" in seen and blocks[0].key != "pickup":
             return False
@@ -141,6 +145,8 @@ class Stack:
         head = dict(enabled=rule.enabled, cooldown_ms=rule.cooldown_ms)
         if rule.event == "pickup":
             head.update(dock_ms=rule.dock_ms, settle_ms=rule.settle_ms, window_ms=rule.window_ms)
+        if rule.event == "puck_unplugged":
+            head["repeat_minutes"] = rule.repeat_minutes
         if rule.event == "low":
             head.update(value=rule.value, rising=rule.rising)
         if rule.event == "chord":
@@ -214,6 +220,12 @@ def glyph(p, key, center, color):
         top, bottom = (2, 11) if key == "pickup" else (11, 2)
         line((10, top), (10, bottom))
         line((6, 6.5), (10, top), (14, 6.5))
+    elif key == "puck_unplugged":
+        p.drawRoundedRect(QRectF(2, 15, 16, 4), 2, 2)
+        line((10, 1), (10, 4))
+        p.drawRoundedRect(QRectF(6, 4, 8, 5), 1, 1)
+        for x in (8, 12):
+            line((x, 9), (x, 12))
     elif key in ("low", "battery"):
         p.drawRoundedRect(QRectF(1, 5, 16, 10), 2, 2)
         line((19, 9), (19, 11))
@@ -315,8 +327,14 @@ def paint_step(p, theme, block, index, total, selected, running, unavailable, fo
         title = tr("Match filters") if filtered else tr("Every match")
         if total == 1:
             title = tr("Drop steps below")
+    elide = Qt.TextElideMode.ElideRight
+    if key == "puck_unplugged":
+        # Keep the interval visible even when a translated trigger name is long.
+        elide = Qt.TextElideMode.ElideMiddle
+        if p.fontMetrics().horizontalAdvance(title) > WIDTH-78:
+            p.setFont(font(12))
     p.drawText(QRectF(40, 20, WIDTH-78, 21), LEFT,
-               p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, WIDTH-78))
+               p.fontMetrics().elidedText(title, elide, WIDTH-78))
 
 
 class Palette(QWidget):
@@ -517,7 +535,7 @@ class Board(QWidget):
         if not self.selected or self.dragging or self.press:
             return
         root = self.root(self.selected[0])
-        if root.blocks[0].key not in EVENTS:
+        if root.blocks[0].key not in EVENTS or root.blocks[0].key == "puck_unplugged":
             return
         head = root.blocks[0]
         if head.key == "chord":
@@ -646,6 +664,8 @@ class Board(QWidget):
         if not self.dragging:
             self.before = self.snapshot()
             self.dragging = Stack(QPointF(), [Block(key)])
+            if key == "puck_unplugged" and not self.has_trigger():
+                self.dragging.blocks.append(Block("notify"))
             self.delta = QPointF(45, HEIGHT/2)
         self.move_drag(point)
 

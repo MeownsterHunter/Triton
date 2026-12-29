@@ -12,6 +12,17 @@ Select **Automation** or press `A`. New profiles start **Off**. Choose **Try an 
 4. On Windows, allow notifications in [Automation permissions](#windows-permissions).
 5. Select **Live** and click **Apply**. This activates all enabled rules.
 
+## Get a reminder if you unplug the Puck
+
+1. Create a rule and drag **Puck unplugged** onto the canvas. Triton adds **Notify me** for you.
+2. Select the trigger and set **Repeat every (minutes)**. The default is 10 minutes.
+3. On Windows, allow notifications in [Automation permissions](#windows-permissions).
+4. Select **Live** and click **Apply**.
+
+When you unplug the last USB Puck, Triton alerts you immediately. Reminders stop as soon as you reconnect a Puck. The controller can be asleep.
+
+Lifting the controller off the Puck leaves the USB connection intact, so it won't start reminders. If you start Triton without a Puck, it waits for you to connect one before it watches for removal.
+
 ## Choose a mode
 
 The mode applies to all enabled rules. Open **Mode** to see what each option does. If you choose a different mode, the current one stays active until you click **Apply**.
@@ -49,7 +60,8 @@ All branches share the trigger’s enabled setting and cooldown duration. Each p
 - **Lift from Puck** requires powered dock contact. Set the minimum dock time, the delay after removal and how long to wait for fresh grip data. Choose either grip, both, the left, the right or no grip requirement. Left and right also accept both hands. Redocking cancels a pending pickup.
 - **Dock with power** requires Puck contact and at least 4 V from the controller. It works with a full battery.
 - **Battery** runs an action when charge **Falls to** a percentage (1–99%) or **Rises to** one (1–100%). For example, notify at 20% on discharge or 100% on charge. The rule waits for charge to move back three percentage points or reach the opposite limit before it can fire again.
-- **Disconnect** includes sleep and loss of input reports.
+- **Disconnect** includes controller sleep and loss of input reports.
+- **Puck unplugged** detects removal of the last USB Puck. Use [a repeating notification](#get-a-reminder-if-you-unplug-the-puck) without conditions.
 - **Button combo** uses a configurable hold time on one controller. Steam still receives both buttons.
 
 ## Actions

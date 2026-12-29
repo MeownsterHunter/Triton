@@ -19,6 +19,7 @@ class StackTests(unittest.TestCase):
         for r in [Rule("pickup", "wake", grip="any", enabled=False, source="3"),
                   Rule("pickup", "display", grip="left", then=(Action("steam"),), dock_ms=300),
                   Rule("lost", "notify", source="usb"),
+                  Rule("puck_unplugged", "notify", repeat_minutes=7),
                   Rule("low", "workspace", workspace=2, value=12),
                   Rule("low", "notify", value=100, rising=True),
                   Rule("chord", "show", first="LB", hold_ms=1500, minimum=30)]:
@@ -79,6 +80,30 @@ class CanvasTests(unittest.TestCase):
         self.b.drag_new(key, point)
         self.assertEqual(self.b.snap, (lane, len(lane.blocks)))
         self.b.drop(point)
+
+    def test_unplug_notification_interval_and_valid_steps(self):
+        palette = self.d.palette
+        self.assertTrue(palette.visibleRegion().contains(palette.entries["puck_unplugged"].toRect()))
+        self.drag_step("puck_unplugged")
+        self.assertEqual(self.d.compile_rules(), [Rule("puck_unplugged", "notify")])
+        self.assertEqual(self.b.active.blocks[0].title, "Puck unplugged · 10 min")
+        config = self.d.config.widget()
+        self.assertFalse(self.d.branch_button.isEnabled())
+        self.assertIsNone(config.findChild(QSpinBox, "cooldown_ms"))
+        repeat = config.findChild(QSpinBox, "repeat_minutes")
+        self.assertEqual((repeat.minimum(), repeat.value(), repeat.maximum()), (1, 10, 1440))
+        repeat.setValue(3)
+        self.assertEqual(self.b.active.blocks[0].title, "Puck unplugged · 3 min")
+        self.b.select((self.b.active, 1))
+        self.b.delete()
+        for key in ("source", "battery", "grip", "launch", "steam"):
+            self.drag_step(key, 1)
+            self.assertEqual(len(self.b.stacks[0].blocks), 1)
+        self.drag_step("notify", 1)
+        self.d.mode.setCurrentText("Preview")
+        self.d.save()
+        self.d.revert()
+        self.assertEqual(self.d.compile_rules(), [Rule("puck_unplugged", "notify", repeat_minutes=3)])
 
     def test_combo_branch_edit_save_and_fire(self):
         self.b.load([Rule("chord", "steam", first="L4", second="A", hold_ms=400)])

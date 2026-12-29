@@ -10,6 +10,7 @@ EVENTS = {
     "dock": mark("Docked with power"),
     "low": mark("Battery"),
     "lost": mark("Controller disconnected"),
+    "puck_unplugged": mark("Puck unplugged"),
     "chord": mark("Hold two buttons"),
 }
 ACTIONS = {
@@ -77,6 +78,7 @@ class Rule:
     # A shared trigger is a layout choice. Matching and duplicate checks use the actual steps.
     branch_group: int = field(default=0, compare=False)
     name: str = field(default="", compare=False)
+    repeat_minutes: int = 10
 
     def __post_init__(self):
         if (not isinstance(self.name, str) or len(self.name) > 64
@@ -88,6 +90,12 @@ class Rule:
             raise ValueError(tr("Unknown event, connection or grip"))
         if type(self.rising) is not bool or (self.rising and self.event != "low"):
             raise ValueError(tr("Only a Battery trigger can use a rising threshold"))
+        if self.event != "puck_unplugged" and self.repeat_minutes != Rule.repeat_minutes:
+            raise ValueError(tr("Invalid rule"))
+        if self.event == "puck_unplugged" and (
+                self.action != "notify" or self.then or self.source != "all" or self.minimum
+                or self.grip != "either" or self.branch_group):
+            raise ValueError(tr("Puck unplugged requires Notify me without conditions."))
         if self.minimum and self.event in ("low", "lost"):
             raise ValueError(tr("The minimum battery condition requires pickup, dock or button events"))
         if self.event in ("pickup", "dock") and self.source == "usb":
@@ -132,7 +140,8 @@ class Rule:
 
 
 LIMITS = {"minimum": (0, 100), "value": (1, 99), "hold_ms": (100, 60000), "dock_ms": (0, 60000),
-          "settle_ms": (0, 10000), "window_ms": (250, 60000), "cooldown_ms": (0, 3600000)}
+          "settle_ms": (0, 10000), "window_ms": (250, 60000), "cooldown_ms": (0, 3600000),
+          "repeat_minutes": (1, 1440)}
 
 
 def battery_limits(rising):
@@ -147,6 +156,8 @@ def battery_title(value, rising):
 def encode(mode, rules):
     rows = [asdict(rule) for rule in rules]
     for row in rows:
+        if row["event"] != "puck_unplugged":
+            del row["repeat_minutes"]
         if not row["name"]:
             del row["name"]
         if not row["branch_group"]:
@@ -199,6 +210,8 @@ def export_rules(rules):
             row["minimum"] = rule.minimum
         if rule.event == "pickup":
             row.update(grip=rule.grip, dock_ms=rule.dock_ms, settle_ms=rule.settle_ms, window_ms=rule.window_ms)
+        elif rule.event == "puck_unplugged":
+            row["repeat_minutes"] = rule.repeat_minutes
         elif rule.event == "low":
             row.update(value=rule.value)
             if rule.rising:
@@ -342,13 +355,22 @@ class Session:
 class Engine:
     def __init__(self, rules):
         self.rules = [r for r in rules if r.enabled]
+        self.puck_rules = [r for r in self.rules if r.event == "puck_unplugged"]
+        self.puck_seen = False
         self.sessions = {}
         self.cooldown = {}
         self.matched = {}
 
-    def step(self, now, readings):
+    def step(self, now, readings, *, puck_present=None):
         fired = []
         self.matched.clear()
+        # Only USB discovery can arm a reminder. Controller reports may stop while the controller sleeps.
+        if puck_present is True:
+            self.puck_seen = True
+            for rule in self.puck_rules:
+                self.cooldown.pop(rule, None)
+        elif puck_present is False and self.puck_seen:
+            fired.extend(r for r in self.puck_rules if now >= self.cooldown.get(r, 0))
         for source in self.sessions.keys() - readings.keys():
             session = self.sessions.pop(source)
             fired.extend(r for r in self.rules if r.event == "lost" and r.accepts(session.source))
@@ -369,6 +391,7 @@ class Engine:
                 continue
             matches.remove(rule)
             if now >= self.cooldown.get(rule, 0):
-                self.cooldown[rule] = now + rule.cooldown_ms / 1000
+                delay = rule.repeat_minutes * 60 if rule.event == "puck_unplugged" else rule.cooldown_ms / 1000
+                self.cooldown[rule] = now + delay
                 result.append(rule)
         return result

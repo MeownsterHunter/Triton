@@ -73,7 +73,7 @@ from automation_ui import Automations
 from desktop_runtime import Instance, login
 from triton_automation import Reading
 
-VERSION = "0.1.4"
+VERSION = "0.1.5alpha1"
 AFFILIATION = mark("Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project.")
 TRADEMARKS = mark("Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners.")
 HARDWARE_NOTICE = mark("Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk.")
@@ -1997,7 +1997,7 @@ class Monitor(QWidget):
                 docked(ch, dock, now),
                 str(ch.slot) if ch.slot else "usb",
             )
-        self.automations.step(now, readings)
+        self.automations.step(now, readings, puck_present=self.rx.puck_present)
 
     def sync_pucks(self):
         self.puck.sync(self.rx.puck_present, self.theme)

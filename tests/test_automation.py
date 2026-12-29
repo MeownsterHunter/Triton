@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import Triton as tr
 from automation_ui import CONFIG
 from PySide6.QtWidgets import QCheckBox
-from triton_automation import Engine, Rule, Reading, decode, encode
+from triton_automation import Action, Engine, Rule, Reading, decode, encode
 
 
 def sample(t, keys=0, pct=80, dock="Undocked", since=0, power=False):
@@ -104,6 +104,51 @@ class Triggers(unittest.TestCase):
         self.assertEqual(engine.step(3, {}), [r])
         self.assertFalse(engine.step(7, {}))
 
+    def test_unplug_requires_usb_presence_and_rearms_on_replug(self):
+        rule = Rule("puck_unplugged", "notify")
+        engine = Engine([rule, Rule("puck_unplugged", "notify", enabled=False)])
+        self.assertFalse(engine.step(0, {}, puck_present=False))
+        self.assertFalse(engine.step(1200, {}, puck_present=False))
+        self.assertFalse(engine.step(1201, {}, puck_present=True))
+        self.assertFalse(engine.step(1202, {}))  # No USB observation.
+        self.assertEqual(engine.step(1203, {}, puck_present=False), [rule])
+        self.assertFalse(engine.step(1802.9, {}, puck_present=False))
+        self.assertEqual(engine.step(1803, {}, puck_present=False), [rule])
+        self.assertEqual(engine.step(4000, {}, puck_present=False), [rule])
+        self.assertFalse(engine.step(4001, {}, puck_present=False))
+        self.assertFalse(engine.step(4002, {}, puck_present=True))
+        self.assertEqual(engine.step(4003, {}, puck_present=False), [rule])
+        self.assertFalse(engine.step(4603, {}, puck_present=True))
+        self.assertFalse(engine.step(5203, {}, puck_present=True))
+
+    def test_unplug_is_independent_of_controller_reports(self):
+        lost = Rule("lost", "notify")
+        unplug = Rule("puck_unplugged", "notify", repeat_minutes=2)
+        engine = Engine([unplug, lost])
+        self.assertFalse(engine.step(0, {1: sample(0, dock="Docked", power=True)}, puck_present=True))
+        self.assertFalse(engine.step(1, {1: sample(1, since=1)}, puck_present=True))
+        self.assertEqual(engine.step(2, {}, puck_present=True), [lost])
+        self.assertFalse(engine.step(3, {1: sample(3), 2: sample(3)}, puck_present=True))
+        self.assertEqual(engine.step(4, {}, puck_present=False), [unplug, lost])
+        self.assertFalse(engine.step(123, {}, puck_present=False))
+        self.assertEqual(engine.step(124, {}, puck_present=False), [unplug])
+
+    def test_unplug_rule_validation_and_restore(self):
+        rule = Rule("puck_unplugged", "notify", repeat_minutes=1440)
+        self.assertEqual(decode(encode("Live", [rule])), ("Live", [rule]))
+        self.assertNotIn("repeat_minutes", encode("Live", [Rule("lost", "notify")]))
+        for value in (True, 0, -1, 2.5, "10", 1441):
+            with self.assertRaises(ValueError):
+                Rule("puck_unplugged", "notify", repeat_minutes=value)
+        for kwargs in (dict(source="usb"), dict(minimum=5), dict(then=(Action("steam"),)),
+                       dict(grip="left"), dict(branch_group=1)):
+            with self.assertRaises(ValueError):
+                Rule("puck_unplugged", "notify", **kwargs)
+        with self.assertRaises(ValueError):
+            Rule("puck_unplugged", "steam")
+        with self.assertRaises(ValueError):
+            Rule("lost", "notify", repeat_minutes=1)
+
     def test_invalid_settings_fail_closed(self):
         for raw in ("", "null", '[ "Live", [{"event":"unknown","action":"steam"}]]',
                     '["Live",[{"event":"chord","action":"launch","path":"relative"}]]',
@@ -146,6 +191,54 @@ class Integration(unittest.TestCase):
         d.save()
         self.assertEqual(self.auto.rules, [])
         d.close()
+
+    def test_unplug_without_channels_respects_mode_and_notification_permission(self):
+        rule = Rule("puck_unplugged", "notify", repeat_minutes=1)
+        self.assertFalse(self.w.rx.channels)
+        with patch("automation_ui.WINDOWS", True), patch.object(self.auto, "dispatch") as notify:
+            self.auto.apply("Live", [rule])
+            self.assertEqual(self.auto.mode, "Preview")
+            self.w.rx.puck_present = True
+            self.w.refresh()
+            self.w.rx.puck_present = False
+            self.w.refresh()
+            self.assertIn("Preview   ·   Puck unplugged → Notify me", self.auto.history[0])
+            self.auto.set_permissions({"Triton"})
+            self.auto.apply("Live", [rule])
+            self.w.run_automations(0)
+            self.w.rx.puck_present = True
+            self.w.run_automations(1)
+            notify.assert_not_called()
+            self.w.rx.puck_present = False
+            self.w.run_automations(2)
+            notify.assert_called_once_with(Action("notify"), "Puck unplugged")
+            self.w.run_automations(62)
+            self.assertEqual(notify.call_count, 2)
+            self.auto.apply("Off", [rule])
+            self.w.run_automations(122)
+            self.assertEqual(notify.call_count, 2)
+
+    def test_unplug_sends_only_due_tray_messages(self):
+        rule = Rule("puck_unplugged", "notify")
+        self.auto.apply("Live", [rule])
+        with patch.object(self.auto, "tray") as tray, \
+                patch("automation_ui.QSystemTrayIcon.supportsMessages", return_value=True):
+            tray.isVisible.return_value = True
+
+            def step(now, present):
+                self.w.rx.puck_present = present
+                self.w.run_automations(now)
+
+            step(0, False)
+            step(1, True)
+            tray.showMessage.assert_not_called()
+            step(2, False)
+            step(601, False)
+            tray.showMessage.assert_called_once_with("Triton", "Puck unplugged")
+            step(602, False)
+            step(603, True)
+            step(1202, True)
+            self.assertEqual(tray.showMessage.call_count, 2)
 
     def test_raw_reports_and_live_dispatch(self):
         dock = tr.Dock("a")
