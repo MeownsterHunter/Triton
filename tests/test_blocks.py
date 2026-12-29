@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import os
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QHelpEvent, QMouseEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QComboBox, QSpinBox, QToolTip
+
+import Triton as tr
+from blocks import HEIGHT, LABELS, WIDTH, Stack
+from triton_automation import Action, Engine, Reading, Rule, export_rules, import_rules
+
+
+class StackTests(unittest.TestCase):
+    def test_round_trip(self):
+        for r in [Rule("pickup", "wake", grip="any", enabled=False, source="3"),
+                  Rule("pickup", "display", grip="left", then=(Action("steam"),), dock_ms=300),
+                  Rule("lost", "notify", source="usb"),
+                  Rule("low", "workspace", workspace=2, value=12),
+                  Rule("low", "notify", value=100, rising=True),
+                  Rule("chord", "show", first="LB", hold_ms=1500, minimum=30)]:
+            self.assertEqual(Stack.from_rule(r, QPointF()).compile(), r)
+            self.assertEqual(import_rules(export_rules([r])), [r])
+
+    def test_unknown_or_low_battery_blocks_action(self):
+        r = Rule("dock", "notify", minimum=40, source="1")
+        for percent, slot, match in [(None, "1", False), (39, "1", False),
+                                     (40, "1", True), (80, "2", False)]:
+            e = Engine([r])
+            e.step(0, {1: Reading(0, 0, 80, "Undocked", 0, False, slot)})
+            dock = Reading(0, 2, percent, "Docked", 2, True, slot)
+            self.assertEqual(e.step(2, {1: dock}), [r] if match else [])
+
+
+class CanvasTests(unittest.TestCase):
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        self.enterContext(patch("automation_ui.WINDOWS", False))
+        self.enterContext(patch.object(tr.Receiver, "scan"))
+        settings = self.enterContext(patch.object(tr, "QSettings")).return_value
+        values = {}
+        settings.value.side_effect = lambda k, d, **kw: values.get(k, d)
+        settings.setValue.side_effect = values.__setitem__
+        window = tr.Monitor()
+        self.addCleanup(window.close)
+        self.auto = window.automations
+        self.auto.open()
+        self.d = self.auto.editor
+        self.d.resize(1250, 826)
+        self.app.processEvents()
+        self.b = self.d.board
+
+    def drag(self, widget, start, end, modifiers=Qt.NoModifier):
+        QTest.mousePress(widget, Qt.LeftButton, modifiers, start)
+        local = widget.mapFromGlobal(self.b.mapToGlobal(end))
+        self.app.sendEvent(widget, QMouseEvent(QEvent.MouseMove, QPointF(local),
+                           QPointF(widget.mapToGlobal(local)), Qt.NoButton, Qt.LeftButton, modifiers))
+        self.assertIsNotNone(self.b.dragging)
+        QTest.mouseRelease(widget, Qt.LeftButton, modifiers, local)
+
+    def drag_step(self, key, row=0):
+        palette = self.d.palette
+        self.drag(palette, palette.entries[key].center().toPoint(), QPoint(95, 70 + HEIGHT*row))
+
+    def test_library_clicks_leave_draft_and_selection_unchanged(self):
+        palette = self.d.palette
+        for populated in (False, True):
+            if populated:
+                self.b.load([Rule("pickup", "notify")])
+            selected = self.b.selected
+            before = self.d.compile_rules()
+            for key, rect in palette.entries.items():
+                QTest.mouseClick(palette, Qt.LeftButton, Qt.NoModifier, rect.center().toPoint())
+                self.assertEqual(self.d.compile_rules(), before, key)
+                self.assertEqual(self.b.selected, selected)
+                self.assertFalse(self.b.undo_log)
+                self.assertFalse(self.d.dirty)
+                self.assertIsNone(palette.pressed)
+
+    def test_battery_trigger_percentage_and_direction(self):
+        self.assertEqual(LABELS["low"], "Battery")
+        self.drag_step("low")
+        self.drag_step("notify", 1)
+        self.b.select((self.b.stacks[0], 0))
+        editor = self.d.config.widget()
+        percent = editor.findChild(QSpinBox, "value")
+        direction = editor.findChild(QComboBox, "rising")
+        percent.setValue(37)
+        self.assertEqual(self.d.compile_rules(), [Rule("low", "notify", 37)])
+        self.assertEqual(self.b.stacks[0].blocks[0].title, "Battery falls to 37%")
+        direction.setCurrentText("Rises to")
+        percent.setValue(100)
+        self.assertEqual(self.b.stacks[0].blocks[0].title, "Battery rises to 100%")
+        direction.setCurrentText("Falls to")
+        self.assertEqual(self.d.compile_rules(), [Rule("low", "notify", 99)])
+        self.b.undo()
+        self.assertEqual(self.d.compile_rules(), [Rule("low", "notify", 100, rising=True)])
+        self.b.select((self.b.stacks[0], 0))
+        self.assertEqual(self.d.config.widget().findChild(QSpinBox, "value").value(), 100)
+
+    def test_platform_action_availability(self):
+        from automation_ui import platform_limit
+        with patch("automation_ui.hyprland", return_value=False):
+            self.assertIn("Hyprland", platform_limit("workspace"))
+            self.assertIn("Windows", platform_limit("display"))
+            self.assertFalse(platform_limit("steam"))
+            with patch("automation_ui.WINDOWS", True):
+                self.assertFalse(platform_limit("display"))
+                self.assertFalse(platform_limit("wake"))
+                self.assertIn("Windows virtual desktops", platform_limit("workspace"))
+        with patch("automation_ui.hyprland", return_value=True):
+            self.assertFalse(platform_limit("workspace"))
+            self.assertFalse(platform_limit("display"))
+
+    def test_windows_unavailable_action_tooltips_and_import(self):
+        self.d.close()
+        with patch("automation_ui.WINDOWS", True), patch("automation_ui.hyprland", return_value=False):
+            self.auto.open()
+            d = self.auto.editor
+            self.app.processEvents()
+            palette, board = d.palette, d.board
+            rule = Rule("pickup", "workspace", workspace=2, grip="any")
+            board.load([rule])
+            board.fit()
+            d.status()
+            pos = palette.entries["workspace"].center().toPoint()
+            step = (board.stacks[0].pos + QPointF(40, HEIGHT*1.5)) * board.scale + board.offset
+            for widget, point in [(palette, pos), (board, step.toPoint())]:
+                event = QHelpEvent(QEvent.ToolTip, point, widget.mapToGlobal(point))
+                with patch.object(QToolTip, "showText") as show:
+                    self.app.sendEvent(widget, event)
+                    self.assertTrue(show.called, widget)
+                    self.assertIn("Windows virtual desktops", show.call_args.args[1])
+            QTest.mouseClick(palette, Qt.LeftButton, Qt.NoModifier, pos)
+            self.assertIn("Hyprland", d.feedback.text())
+            QTest.mousePress(palette, Qt.LeftButton, Qt.NoModifier, pos)
+            self.assertIsNone(palette.pressed)
+            QTest.mouseMove(palette, pos-QPoint(0, 40))
+            self.assertIsNone(board.dragging)
+            QTest.mouseRelease(palette, Qt.LeftButton, Qt.NoModifier, pos)
+            self.assertEqual(d.compile_rules(), [rule])
+            self.assertFalse(board.undo_log)
+            board.select((board.stacks[0], 1))
+            self.assertFalse(d.config.widget().findChild(QSpinBox, "workspace").isEnabled())
+            d.mode.setCurrentText("Live")
+            d.save()
+            self.assertIn("Windows virtual desktops", d.feedback.text())
+            self.assertEqual(self.auto.mode, "Off")
+            self.auto.apply("Live", [rule])
+            self.assertEqual(self.auto.mode, "Preview")
+            board.delete()
+            self.assertEqual(len(board.stacks[0].blocks), 1)
+
+    def test_palette_drag_and_save(self):
+        for i, k in enumerate(("pickup", "grip", "notify")):
+            self.drag_step(k, i)
+        self.assertEqual(self.d.compile_rules(), [Rule("pickup", "notify")])
+        pos = self.b.stacks[0].pos
+        self.d.mode.setCurrentText("Preview")
+        self.d.save()
+        self.d.close()
+        self.auto.open()
+        self.assertEqual(self.auto.editor.board.stacks[0].pos, pos)
+        self.assertEqual(self.auto.editor.compile_rules(), self.auto.rules)
+
+    def test_tail_and_single_step_between_stacks(self):
+        b = self.b
+        b.load([Rule("pickup", "show", grip="any", then=(Action("steam"),)),
+                Rule("low", "notify")], [[40, 40], [360, 40]])
+        start = QPoint(80, 60 + HEIGHT)
+        end = QPoint(400, 60 + HEIGHT)
+        self.drag(b, start, end)
+        self.assertEqual([len(s.blocks) for s in b.stacks], [1, 4])
+        b.undo()
+        self.assertEqual([len(s.blocks) for s in b.stacks], [3, 2])
+        b.undo(True)
+        self.assertEqual([len(s.blocks) for s in b.stacks], [1, 4])
+        b.undo()
+        self.drag(b, start, end, Qt.ShiftModifier)
+        self.assertEqual(self.d.compile_rules(), [Rule("pickup", "steam", grip="any"),
+                         Rule("low", "show", then=(Action("notify"),))])
+
+    def test_fitted_rule_stays_visible_above_activity_after_resize(self):
+        rule = Rule("pickup", "display", then=(Action("workspace", workspace=2), Action("steam")))
+        self.b.load([rule], [[135, 207]])
+        self.d.status()
+        self.b.fit()
+        self.d.resize(924, 580)
+        self.app.processEvents()
+        stack = self.b.stacks[0]
+        for i, step in enumerate(stack.blocks):
+            point = (stack.pos + QPointF(WIDTH/2, HEIGHT*(i+.5))) * self.b.scale + self.b.offset
+            self.assertTrue(self.b.rect().contains(point.toPoint()), step.title)
+            self.assertEqual(self.b.hit(point), (stack, i))
+        self.assertLess(self.b.mapTo(self.d, self.b.rect().bottomLeft()).y(),
+                        self.d.history.mapTo(self.d, QPoint()).y())
+        self.assertEqual(self.d.compile_rules(), [rule])
+        self.assertEqual(stack.pos, QPointF(135, 207))
+
+    def test_invalid_draft_does_not_replace_running_rules(self):
+        self.d.example()
+        self.d.save()
+        self.assertEqual(self.auto.mode, "Preview")
+        before = list(self.auto.rules)
+        self.drag_step("low")
+        self.drag_step("battery", 1)
+        self.assertEqual([s.blocks[0].key for s in self.b.stacks[-2:]], ["low", "battery"])
+        self.d.mode.setCurrentText("Live")
+        self.d.save()
+        self.assertIn("Add an action", self.d.feedback.text())
+        self.assertEqual(self.auto.mode, "Preview")
+        self.assertEqual(self.auto.rules, before)
+
+    def test_mode_choices_apply_only_when_saved_and_stop_is_immediate(self):
+        self.drag_step("low")
+        self.drag_step("notify", 1)
+        for name in ("Preview", "Live", "Preview", "Off", "Live"):
+            previous = self.auto.mode
+            option = self.d.mode.options[name]
+            self.assertIn(self.d.mode.choices[name][0], option.text())
+            option.trigger()
+            self.assertTrue(option.isChecked())
+            self.assertEqual(self.auto.mode, previous)
+            self.assertIn(previous, self.d.live_label.text())
+            self.assertEqual(self.d.apply_button.text(), f"Apply {name}")
+            self.d.apply_button.click()
+            self.assertEqual(self.auto.mode, name)
+            self.assertEqual(self.d.mode.text(), name)
+            self.assertEqual(self.d.live_label.text(), "Mode")
+            self.assertEqual(self.auto.engine is None, name == "Off")
+        self.d.mode.options["Preview"].trigger()
+        self.d.stop_button.click()
+        self.assertEqual(self.auto.mode, "Off")
+        self.assertEqual(self.d.mode.currentText(), "Off")
+        self.assertIsNone(self.auto.engine)
+        self.assertEqual(self.auto.rules, [Rule("low", "notify")])
+
+    def test_simulation_highlights_each_step_without_dispatch(self):
+        self.d.example()
+        with patch.object(self.auto, "dispatch") as dispatch:
+            self.d.test.click()
+            for i in range(4):
+                self.assertEqual(self.b.playing, (self.b.stacks[0], i))
+                self.assertIn(self.b.stacks[0].blocks[i].title, self.d.history.item(0).text())
+                self.d.advance()
+            self.assertIsNone(self.b.playing)
+            self.assertFalse(self.d.timer.isActive())
+            dispatch.assert_not_called()
+            self.assertEqual(self.auto.mode, "Off")
+
+    def test_stop_and_reopen_an_unfinished_draft(self):
+        self.d.example()
+        self.d.mode.setCurrentText("Live")
+        self.d.save()
+        self.assertIsNotNone(self.auto.engine)
+        self.drag_step("low")
+        self.d.stop_button.click()
+        self.assertIsNone(self.auto.engine)
+        self.d.close()
+        self.auto.open()
+        restored = self.auto.editor
+        self.assertEqual(restored.mode.currentText(), "Off")
+        self.assertEqual(len(restored.board.stacks), 2)
+        restored.revert()
+        self.assertEqual(restored.compile_rules(), self.auto.rules)
+        self.assertEqual(len(restored.board.stacks), 1)
+        restored.board.undo()
+        self.assertEqual(len(restored.board.stacks), 2)
+
+    def test_reopened_preview_draft_does_not_inherit_live_mode(self):
+        self.drag_step("low")
+        self.drag_step("notify", 1)
+        self.d.mode.setCurrentText("Live")
+        self.d.save()
+        self.d.example()
+        self.d.close()
+        self.auto.open()
+        self.assertEqual(self.auto.mode, "Live")
+        self.assertEqual(self.auto.editor.mode.currentText(), "Preview")
+        self.auto.editor.save()
+        self.assertEqual(self.auto.mode, "Preview")

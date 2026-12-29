@@ -24,6 +24,7 @@ class Protocol(unittest.TestCase):
         for kind in (0x42, 0x45, 0x47):
             s = tr.parse(report(tick=15, kind=kind), 1)
             self.assertEqual((s.tick, s.analog[8], s.analog[11]), (15, 3456, 6789))
+            self.assertEqual(s.tick_us, 32 if kind == 0x47 else 1)
             self.assertEqual(s.motion[3:], (-40, 50, -60))
         self.assertIsNone(tr.parse(b"\x42", 1))
         self.assertIsNone(tr.parse(bytes(54), 1))
@@ -48,6 +49,20 @@ class Protocol(unittest.TestCase):
         power(4800, 14)
         dock.ingest(b"\x79\x01", 15)
         self.assertFalse(tr.docked(ch, dock, 15))
+
+    def test_reconnect_preserves_new_power_in_either_report_order(self):
+        dock = tr.Dock("1")
+        dock.ingest(b"\x79\x02", 2.0)
+        power = struct.pack("<BBB6H", 0x43, 4, 100, 4100, 4000, 4900, 0, 0, 0)
+        for order in ((power, report()), (report(), power)):
+            with self.subTest(power_first=order[0] == power):
+                ch = tr.Channel("Puck slot 1", "1", 1)
+                ch.ingest(report(), .5)
+                ch.ingest(order[0], 2.1)
+                ch.ingest(order[1], 2.2)
+                self.assertTrue(tr.docked(ch, dock, 2.3))
+                ch.ingest(report(), 4.0)
+                self.assertFalse(tr.docked(ch, dock, 4.0))
 
     def test_full_battery_on_puck(self):
         ch = tr.Channel("Puck slot 1", "1", 1)
@@ -79,6 +94,24 @@ class Protocol(unittest.TestCase):
             ch.request_motion(10.022)
             ch.release_motion()
             self.assertEqual([c.args[1] for c in motion.call_args_list], [True, False])
+
+    def test_recover_motion_after_three_failed_requests(self):
+        ch = tr.Channel("USB-C")
+        ch.fd = 5
+        ch.orientation = Mock()
+        with patch.object(tr, "set_motion", return_value=True) as motion:
+            for i, now in enumerate((10, 12, 14, 15, 22)):
+                # Keep input flowing while the gyro timestamp stalls.
+                while ch.sample and ch.sample.time + .1 < now:
+                    ch.ingest(report(i), ch.sample.time + .1)
+                ch.ingest(report(i), now)
+                ch.request_motion(now)
+            self.assertEqual(motion.call_count, 4)
+            ch.ingest(report(tick=4000), 23)
+            self.assertEqual(ch.motion_tries, 0)
+            ch.orientation.ingest.assert_called_once()
+            ch.release_motion()
+            motion.assert_called_with(5, False)
 
     def test_firmware(self):
         for rid, pid in [(1, 0x1302), (2, 0x1304)]:

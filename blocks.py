@@ -1,0 +1,613 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Draggable visual programs for Triton automation rules."""
+from copy import deepcopy
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import QToolTip, QWidget
+
+from triton_automation import ACTIONS, EVENTS, GRIPS, SOURCES, Action, Rule, battery_title
+
+CONDITIONS = {"grip": "Grip contact", "source": "Connection", "battery": "Battery level"}
+LABELS = {**EVENTS, **CONDITIONS, **ACTIONS, "pickup": "Lift from Puck", "dock": "Dock with power",
+          "lost": "Disconnect", "chord": "Button combo", "workspace": "Focus workspace",
+          "steam": "Steam Big Picture", "wake": "Wake + Big Picture"}
+GROUPS = [("Triggers", EVENTS, "left"), ("Conditions", CONDITIONS, "right"),
+          ("Actions", ACTIONS, "third")]
+WIDTH, HEIGHT = 254, 49
+CENTER = Qt.AlignmentFlag.AlignCenter
+LEFT = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+
+
+@dataclass
+class Block:
+    key: str
+    values: dict = field(default_factory=dict)
+
+    @property
+    def title(self):
+        k, v = self.key, self.values
+        if k == "grip":
+            return GRIPS[v.get("grip", "either")]
+        if k == "source":
+            return SOURCES[v.get("source", "puck")]
+        if k == "battery":
+            return f"Battery ≥ {v.get('minimum', 20)}%"
+        if k == "low":
+            return battery_title(v.get("value", 15), v.get("rising", False))
+        if k == "chord":
+            return f"{v.get('first', 'L4')} + {v.get('second', 'R4')} held"
+        if k == "workspace":
+            return f"Focus workspace {v.get('workspace', 1)}"
+        if k == "launch":
+            path = Path(v.get("path", ""))
+            return f"Launch {path.name}" if path.name else "Choose app"
+        return {"pickup": "Lifted from Puck", "dock": "Docked with power",
+                "lost": "Disconnected", "steam": "Open Steam Big Picture"}.get(k, LABELS[k])
+
+
+def check_order(blocks):
+    if not blocks:
+        return False
+    last = -1
+    seen = set()
+    for b in blocks:
+        rank = 0 if b.key in EVENTS else 1 if b.key in CONDITIONS else 2
+        if rank < last or (rank == 0 and last >= 0) or (rank == 1 and b.key in seen):
+            return False
+        last = rank
+        seen.add(b.key)
+    if seen.intersection(EVENTS):
+        if "grip" in seen and blocks[0].key != "pickup":
+            return False
+        if "battery" in seen and blocks[0].key in ("lost", "low"):
+            return False
+    return sum(b.key in ACTIONS for b in blocks) <= 8
+
+
+@dataclass(eq=False)
+class Stack:
+    pos: QPointF
+    blocks: list[Block]
+
+    @classmethod
+    def from_rule(cls, rule, pos):
+        head = dict(enabled=rule.enabled, cooldown_ms=rule.cooldown_ms)
+        if rule.event == "pickup":
+            head.update(dock_ms=rule.dock_ms, settle_ms=rule.settle_ms, window_ms=rule.window_ms)
+        if rule.event == "low":
+            head.update(value=rule.value, rising=rule.rising)
+        if rule.event == "chord":
+            head.update(first=rule.first, second=rule.second, hold_ms=rule.hold_ms)
+        parts = [Block(rule.event, head)]
+        if rule.source != "all":
+            parts.append(Block("source", {"source": rule.source}))
+        if rule.event == "pickup" and rule.grip != "any":
+            parts.append(Block("grip", {"grip": rule.grip}))
+        if rule.minimum:
+            parts.append(Block("battery", {"minimum": rule.minimum}))
+        for a in rule.actions:
+            parts.append(Block(a.action, {"path": a.path, "workspace": a.workspace}))
+        return cls(pos, parts)
+
+    def compile(self):
+        if not self.blocks or self.blocks[0].key not in EVENTS:
+            raise ValueError("Connect each step to a trigger or remove it.")
+        if not check_order(self.blocks):
+            raise ValueError("Place conditions after the trigger and before the actions.")
+        head = self.blocks[0]
+        opts = dict(head.values)
+        if head.key == "pickup":
+            opts["grip"] = "any"
+        steps = []
+        for b in self.blocks[1:]:
+            if b.key == "grip":
+                opts["grip"] = b.values.get("grip", "either")
+            elif b.key == "source":
+                opts["source"] = b.values.get("source", "puck")
+            elif b.key == "battery":
+                opts["minimum"] = b.values.get("minimum", 20)
+            else:
+                steps.append(Action(b.key, **b.values))
+        if not steps:
+            raise ValueError("Add an action below the trigger.")
+        return Rule(head.key, steps[0].action, path=steps[0].path, workspace=steps[0].workspace,
+                    then=tuple(steps[1:]), **opts)
+
+
+def color_for(key, theme):
+    return next(getattr(theme, attr) for _, group, attr in GROUPS if key in group)
+
+
+def font(size, weight=700):
+    f = QFont()
+    f.setStyleName("")
+    f.setItalic(False)
+    f.setPixelSize(size)
+    f.setWeight(QFont.Weight(weight))
+    return f
+
+
+def glyph(p, key, center, color):
+    """Draw the same 20-unit instrument symbols in the library and rule."""
+    p.save()
+    p.translate(center - QPointF(10, 10))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(color), 1.55, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+
+    def line(*points):
+        p.drawPolyline([QPointF(x, y) for x, y in points])
+
+    if key in ("pickup", "dock"):
+        p.drawRoundedRect(QRectF(2, 14, 16, 4), 2, 2)
+        top, bottom = (2, 11) if key == "pickup" else (11, 2)
+        line((10, top), (10, bottom))
+        line((6, 6.5), (10, top), (14, 6.5))
+    elif key in ("low", "battery"):
+        p.drawRoundedRect(QRectF(1, 5, 16, 10), 2, 2)
+        line((19, 9), (19, 11))
+        if key == "low":
+            line((10, 7), (7, 10), (11, 10), (8, 13))
+        else:
+            for x in (4, 7.5, 11):
+                line((x, 8), (x, 12))
+    elif key in ("lost", "source"):
+        for r in (7, 12):
+            p.drawArc(QRectF(10-r, 16-r, 2*r, 2*r), 45*16, 90*16)
+        p.drawEllipse(QPointF(10, 15), 1.3, 1.3)
+        if key == "lost":
+            line((2, 2), (18, 18))
+    elif key == "chord":
+        for x, y in ((5.5, 13), (14.5, 7)):
+            p.drawEllipse(QPointF(x, y), 4, 4)
+    elif key in ("grip", "steam"):
+        line((10, 5), (6, 4), (3, 6), (1, 15), (3, 17), (7, 13),
+             (13, 13), (17, 17), (19, 15), (17, 6), (14, 4), (10, 5))
+        if key == "grip":
+            line((6, 8), (5, 11))
+            line((14, 8), (15, 11))
+        else:
+            line((5, 9), (9, 9))
+            line((7, 7), (7, 11))
+            line((13, 10), (13, 10.3))
+            line((15, 8), (15, 8.3))
+    elif key in ("display", "wake"):
+        p.drawRoundedRect(QRectF(1, 3, 18, 11), 2, 2)
+        line((10, 14), (10, 17))
+        line((6, 17), (14, 17))
+    elif key == "workspace":
+        for x in (2, 11):
+            for y in (2, 11):
+                p.drawRoundedRect(QRectF(x, y, 7, 7), 1, 1)
+    elif key == "notify":
+        line((10, 3), (6, 5), (5, 8), (5, 11), (3, 14), (17, 14),
+             (15, 11), (15, 8), (14, 5), (10, 3), (10, 2))
+        line((9, 17), (11, 17))
+    elif key == "show":
+        line((2, 4), (4, 10), (10, 13), (16, 10), (18, 4))
+        line((10, 2), (10, 18))
+    elif key == "launch":
+        line((8, 4), (3, 4), (3, 17), (16, 17), (16, 12))
+        line((11, 3), (17, 3), (17, 9))
+        line((17, 3), (9, 11))
+    p.restore()
+
+
+def paint_step(p, theme, block, index, total, selected, running, unavailable):
+    key = block.key
+    accent = theme.green if running else color_for(key, theme)
+    stage = "WHEN" if key in EVENTS else "IF" if key in CONDITIONS else "THEN"
+    if unavailable:
+        stage += "   /   UNAVAILABLE"
+        accent = theme.dim
+    if not block.values.get("enabled", True):
+        stage += "   /   OFF"
+    mid = HEIGHT / 2
+    if selected or running:
+        p.setPen(QPen(QColor(accent), 1))
+        p.setBrush(QColor(theme.selected if selected else theme.control))
+        p.drawRoundedRect(QRectF(1, 1, WIDTH-2, HEIGHT-2), 7, 7)
+    elif index:
+        p.setPen(QColor(theme.edge))
+        p.drawLine(45, 0, WIDTH-12, 0)
+    p.setPen(QPen(QColor(theme.control_edge), 1.5))
+    if index:
+        p.drawLine(QPointF(22, 0), QPointF(22, mid-14))
+    if index+1 < total:
+        p.drawLine(QPointF(22, mid+14), QPointF(22, HEIGHT))
+    glyph(p, key, QPointF(22, mid), accent)
+    p.setPen(QColor(accent))
+    p.setFont(font(10))
+    p.drawText(QRectF(45, 6, 174, 15), LEFT, stage)
+    p.setPen(QColor(theme.dim if unavailable else theme.text))
+    p.setFont(font(14))
+    p.drawText(QRectF(45, 20, WIDTH-58, 21), LEFT,
+               p.fontMetrics().elidedText(block.title, Qt.TextElideMode.ElideRight, WIDTH-58))
+    p.setFont(font(10))
+    p.setPen(QColor(accent if running else theme.dim))
+    p.drawText(QRectF(WIDTH-34, 6, 27, 15), CENTER, "▶" if running else f"{index+1:02}")
+
+
+class Palette(QWidget):
+    """The mouse grab stays on the original widget throughout a cross-panel drag."""
+    def __init__(self, board):
+        super().__init__()
+        self.board = board
+        self.entries, self.headers = {}, []
+        self.pressed = self.hovered = None
+        y = 0
+        for title, keys, attr in GROUPS:
+            self.headers.append((y, title, attr))
+            y += 34
+            for k in keys:
+                if k == "wake":  # Legacy combined action, retained for saved rules.
+                    continue
+                self.entries[k] = QRectF(8, y, 212, 35)
+                y += 36
+            y += 8
+        self.setFixedSize(222, y)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def key_at(self, pos):
+        return next((k for k, rect in self.entries.items() if rect.contains(pos)), None)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip:
+            key = self.key_at(event.pos())
+            if key and not self.pressed:
+                tip = self.board.unavailable.get(key, "Drag this step into Rule flow.")
+                QToolTip.showText(event.globalPos(), tip, self, self.entries[key].toAlignedRect())
+                return True
+        return super().event(event)
+
+    def paintEvent(self, event):
+        t = self.board.theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setFont(font(11))
+        for y, title, attr in self.headers:
+            p.setPen(QColor(getattr(t, attr)))
+            p.drawText(QRectF(16, y, 175, 34), LEFT, title.upper())
+            p.setPen(QColor(t.edge))
+            p.drawLine(28+p.fontMetrics().horizontalAdvance(title.upper()), y+17, 208, y+17)
+        p.setFont(font(13, 400))
+        for key, rect in self.entries.items():
+            disabled = key in self.board.unavailable
+            if disabled:
+                p.save()
+                p.setPen(QColor(t.dim))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                center = QPointF(rect.right()-13, rect.center().y())
+                p.drawEllipse(center, 6, 6)
+                p.setFont(font(10))
+                p.drawText(QRectF(center.x()-6, center.y()-6, 12, 12), CENTER, "i")
+                p.restore()
+            elif self.hovered == key:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(t.control))
+                p.drawRoundedRect(rect, 6, 6)
+                p.setBrush(QColor(t.soft))
+                for x in (-15, -11):
+                    for y in (-4, 0, 4):
+                        p.drawEllipse(QPointF(rect.right()+x, rect.center().y()+y), 1, 1)
+            glyph(p, key, QPointF(26, rect.center().y()), t.dim if disabled else color_for(key, t))
+            p.setPen(QColor(t.dim if disabled else t.text))
+            p.drawText(rect.adjusted(36, 0, -23, 0), LEFT, LABELS[key])
+        p.end()
+
+    def leaveEvent(self, event):
+        self.hovered = None
+        if not self.pressed:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            key = self.key_at(event.position())
+            if key in self.board.unavailable:
+                self.board.message.emit(self.board.unavailable[key])
+            elif key:
+                self.pressed = key
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        hover = self.key_at(event.position())
+        if self.hovered != hover:
+            self.hovered = hover
+            if not self.pressed:
+                self.setCursor(Qt.CursorShape.WhatsThisCursor if hover in self.board.unavailable
+                               else Qt.CursorShape.OpenHandCursor)
+            self.update()
+        if self.pressed:
+            point = self.board.mapFromGlobal(event.globalPosition())
+            if self.board.dragging or self.board.rect().contains(point.toPoint()):
+                self.board.drag_new(self.pressed, point)
+
+    def mouseReleaseEvent(self, event):
+        if self.pressed and event.button() == Qt.MouseButton.LeftButton:
+            self.pressed = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            if self.board.dragging:
+                self.board.drop(self.board.mapFromGlobal(event.globalPosition()))
+
+
+
+class Board(QWidget):
+    selection = Signal()
+    changed = Signal()
+    message = Signal(str)
+
+    def __init__(self, theme, unavailable):
+        super().__init__()
+        self.theme = theme
+        self.unavailable = unavailable
+        self.stacks = []
+        self.selected = self.dragging = self.snap = self.press = self.playing = None
+        self.scale = 1.
+        self.offset = QPointF()
+        self.undo_log, self.redo_log = [], []
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.fitted = False
+        self.setMinimumSize(320, 210)
+        self.setMouseTracking(True)
+
+    def snapshot(self):
+        return deepcopy(self.stacks)
+
+    def record(self, before=None):
+        self.undo_log.append(self.snapshot() if before is None else before)
+        self.undo_log = self.undo_log[-50:]
+        self.redo_log.clear()
+
+    def undo(self, redo=False):
+        src, dst = (self.redo_log, self.undo_log) if redo else (self.undo_log, self.redo_log)
+        if src and not self.dragging and not self.press:
+            dst.append(self.snapshot())
+            self.stacks = src.pop()
+            self.select(None)
+            self.changed.emit()
+
+    def select(self, item):
+        self.selected = item
+        self.selection.emit()
+        self.update()
+
+    def load(self, rules, positions=()):
+        self.stacks.clear()
+        for i, rule in enumerate(rules):
+            point = QPointF(*positions[i]) if i < len(positions) else self.free_pos()
+            self.stacks.append(Stack.from_rule(rule, point))
+        self.select((self.stacks[0], 0) if self.stacks else None)
+
+    def make_room(self, stack, delta):
+        # Keep adjacent stacks accessible as a column grows.
+        bottom = stack.pos.y() + HEIGHT * len(stack.blocks)
+        other = sorted((s for s in self.stacks if s is not stack
+                        and s.pos.y() > stack.pos.y()
+                        and abs(s.pos.x() - stack.pos.x()) < WIDTH), key=lambda s: s.pos.y())
+        for s in other:
+            if s.pos.y() >= bottom + 24:
+                break
+            s.pos += QPointF(0, delta)
+            bottom = s.pos.y() + HEIGHT * len(s.blocks)
+
+    def free_pos(self):
+        columns = max(1, int((self.width()/self.scale-20)//(WIDTH+32)))
+        heights = [48.] * columns
+        for stack in self.stacks:
+            col = min(columns-1, max(0, int(stack.pos.x()//(WIDTH+32))))
+            heights[col] = max(heights[col], stack.pos.y()+HEIGHT*len(stack.blocks)+58)
+        index = heights.index(min(heights))
+        return QPointF(34+index*(WIDTH+32), heights[index])
+
+    def reveal(self, stack, idx):
+        xy = (stack.pos+QPointF(0, idx*HEIGHT))*self.scale+self.offset
+        if xy.x()<0 or xy.y()<0 or xy.x()+WIDTH*self.scale>self.width() or xy.y()+HEIGHT*self.scale>self.height():
+            self.offset += QPointF((self.width()-WIDTH*self.scale)/2, self.height()/2)-xy
+        self.update()
+
+    def delete(self):
+        if not self.selected or self.dragging or self.press:
+            return
+        self.record()
+        stack, i = self.selected
+        if i == 0 and stack.blocks[0].key in EVENTS or len(stack.blocks)==1:
+            self.stacks.remove(stack)
+            self.select(None)
+        else:
+            stack.blocks.pop(i)
+            self.select((stack, min(i, len(stack.blocks)-1)))
+        self.changed.emit()
+
+    def zoom(self, factor, anchor=None):
+        self.fitted = False
+        anchor = anchor or QPointF(self.rect().center())
+        before = self.world(anchor)
+        self.scale = max(.48, min(1.6, self.scale*factor))
+        self.offset = anchor-before*self.scale
+        self.update()
+
+    def resizeEvent(self, event):
+        if self.fitted and not self.dragging and not self.press:
+            self.fit()
+
+    def fit(self):
+        self.fitted = bool(self.stacks)
+        self.scale, self.offset = 1., QPointF()
+        if self.stacks:
+            box = QRectF()
+            for stack in self.stacks:
+                box = box.united(QRectF(stack.pos.x(), stack.pos.y(), WIDTH, len(stack.blocks)*HEIGHT))
+            self.scale = min(1.4, (self.width()-48)/box.width(), (self.height()-48)/box.height())
+            self.offset = QPointF(self.rect().center()) - box.center()*self.scale
+        self.update()
+
+    def world(self, p):
+        return (p-self.offset)/self.scale
+
+    def hit(self, pos):
+        xy = self.world(pos)
+        for s in reversed(self.stacks):
+            local = xy-s.pos
+            if 0 <= local.x() < WIDTH and 0 <= local.y() < len(s.blocks)*HEIGHT:
+                return s, int(local.y()//HEIGHT)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip and not self.dragging:
+            item = self.hit(QPointF(event.pos()))
+            if item:
+                stack, index = item
+                reason = self.unavailable.get(stack.blocks[index].key)
+                if reason:
+                    top = (stack.pos + QPointF(0, index*HEIGHT)) * self.scale + self.offset
+                    rect = QRectF(top.x(), top.y(), WIDTH*self.scale, HEIGHT*self.scale)
+                    QToolTip.showText(event.globalPos(), reason, self, rect.toAlignedRect())
+                    return True
+        return super().event(event)
+
+    def drag_new(self, key, point):
+        if not self.dragging:
+            self.before = self.snapshot()
+            self.dragging = Stack(QPointF(), [Block(key)])
+            self.delta = QPointF(45, HEIGHT/2)
+        self.move_drag(point)
+
+    def cancel_drag(self):
+        self.press = None
+        if self.dragging:
+            self.dragging = self.snap = None
+            self.stacks = self.before
+            self.select(None)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def move_drag(self, point):
+        drag = self.dragging
+        drag.pos = self.world(point)-self.delta
+        self.snap = None
+        best = 1e9
+        for s in self.stacks:
+            for i in range(len(s.blocks)+1):
+                anchor = s.pos+QPointF(0, HEIGHT*(i if i else -len(drag.blocks)))
+                d = drag.pos-anchor
+                score = abs(d.x())*.2 + abs(d.y())
+                if abs(d.x()) < WIDTH*.63 and abs(d.y()) < 35 and score < best:
+                    if check_order(s.blocks[:i]+drag.blocks+s.blocks[i:]):
+                        self.snap, best = (s, i), score
+        self.update()
+
+    def drop(self, point):
+        self.move_drag(point)
+        drag = self.dragging
+        self.dragging = None
+        if not self.rect().contains(point.toPoint()):
+            self.stacks = self.before
+            self.select(None)
+        else:
+            self.record(self.before)
+            if self.snap:
+                s, i = self.snap
+                if not i:
+                    s.pos -= QPointF(0, HEIGHT*len(drag.blocks))
+                s.blocks[i:i] = drag.blocks
+                self.make_room(s, HEIGHT * len(drag.blocks))
+                self.select((s, i))
+            else:
+                self.stacks.append(drag)
+                self.select((drag, 0))
+            self.changed.emit()
+        self.snap = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        self.setFocus()
+        pos = event.position()
+        item = self.hit(pos)
+        self.press = pos, item, QPointF(self.offset)
+        self.select(item)
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        if not self.press:
+            self.setCursor(Qt.CursorShape.OpenHandCursor if self.hit(pos) else Qt.CursorShape.SizeAllCursor)
+            return
+        start, item, offset = self.press
+        if not item:
+            self.fitted = False
+            self.offset = offset+pos-start
+            self.update()
+            return
+        if not self.dragging:
+            if (start-pos).manhattanLength() < 5:
+                return
+            self.before = self.snapshot()
+            s, i = item
+            # Drag a connected tail. Shift isolates an individual non-event block.
+            end = i+1 if i and event.modifiers() & Qt.KeyboardModifier.ShiftModifier else len(s.blocks)
+            self.dragging = Stack(s.pos+QPointF(0, i*HEIGHT), s.blocks[i:end])
+            del s.blocks[i:end]
+            if not s.blocks:
+                self.stacks.remove(s)
+            self.selected = None
+            self.delta = self.world(start)-self.dragging.pos
+        self.move_drag(pos)
+
+    def mouseReleaseEvent(self, event):
+        if self.dragging:
+            self.drop(event.position())
+        self.press = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def wheelEvent(self, event):
+        self.zoom(1.12**(event.angleDelta().y()/120), event.position())
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.delete()
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(self.theme.bg))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.stacks and not self.dragging:
+            p.setPen(QColor(self.theme.text))
+            p.setFont(font(20))
+            p.drawText(self.rect().translated(0, -30), CENTER, "Create your first rule")
+            p.setPen(QColor(self.theme.soft))
+            p.setFont(font(14, 400))
+            p.drawText(self.rect().translated(0, 6), CENTER, "Drag a trigger here from Step library,")
+            p.drawText(self.rect().translated(0, 28), CENTER, "then add the actions to run.")
+        p.translate(self.offset)
+        p.scale(self.scale, self.scale)
+        for s in self.stacks + ([self.dragging] if self.dragging else []):
+            p.save()
+            p.translate(s.pos)
+            if s is self.dragging:
+                p.setOpacity(.86)
+            p.setPen(QPen(QColor(self.theme.edge), 1))
+            p.setBrush(QColor(self.theme.panel))
+            p.drawRoundedRect(QRectF(0, 0, WIDTH, HEIGHT*len(s.blocks)), 8, 8)
+            if not s.blocks[0].values.get("enabled", True):
+                p.setOpacity(.55)
+            for i, block in enumerate(s.blocks):
+                paint_step(p, self.theme, block, i, len(s.blocks),
+                           self.selected == (s, i), self.playing == (s, i),
+                           block.key in self.unavailable)
+                p.translate(0, HEIGHT)
+            p.restore()
+        if self.snap:
+            s, i = self.snap
+            a = s.pos + QPointF(0, i*HEIGHT)
+            p.setPen(QPen(QColor(self.theme.left), 3))
+            p.drawLine(a, a+QPointF(WIDTH, 0))
+            p.setBrush(QColor(self.theme.left))
+            p.drawEllipse(a, 3, 3)
+        p.end()

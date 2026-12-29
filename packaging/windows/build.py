@@ -31,6 +31,10 @@ subprocess.run(
         "Triton",
         "--add-data",
         "themes:themes",
+        "--add-data",
+        "model:model",
+        "--hidden-import",
+        "controller_view",
         "--icon",
         "packaging/triton.ico",
         "--hidden-import",
@@ -62,3 +66,7 @@ archive = shutil.make_archive(
     str(ROOT / "dist" / f"Triton-{VERSION}-windows-x86_64"), "zip", folder.parent, folder.name
 )
 print(archive)
+
+if "--portable-only" not in sys.argv:
+    from installer import build
+    build(VERSION)

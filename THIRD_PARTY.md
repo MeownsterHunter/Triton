@@ -18,3 +18,8 @@ Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valv
 ## Hardware disclaimer
 
 Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk.
+
+
+## Optional controller model
+
+The [3D artwork](model/README.md) adapts Valve Corporation's 2026 controller CAD. It is separately licensed under [CC BY-NC-SA 4.0](model/LICENSE.txt) for noncommercial use. Keep its credits and license with the model. Triton's code remains GPL-3.0-only and runs in 2D without the artwork.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Triton • Steam Controller (2026) monitor for Linux and Windows with Python 3 and PySide6.
-Queries dock state and firmware builds and requests temporary motion data for the Gyro chart.
+Queries dock state and firmware builds and requests temporary motion data for the Gyro chart or 3D view.
 No network, firmware updates, pairing, input grabs or Steam configuration edits.
 """
 
 import os
 import signal
+import subprocess
 import struct
 import sys
 from collections import deque
@@ -49,12 +50,27 @@ from PySide6.QtWidgets import (
     QLabel,
     QVBoxLayout,
     QMenu,
+    QMessageBox,
     QPushButton,
     QToolTip,
+    QSystemTrayIcon,
     QWidget,
 )
 
-VERSION = "0.1.3"
+# Arch runs the entry point in isolated mode, with modules under /usr/share.
+if not getattr(sys, "frozen", False):
+    entry = Path(__file__).resolve()
+    module_dir = entry.parent
+    if entry.name == "triton-monitor":
+        module_dir = entry.parent.parent / "share" / "triton-monitor"
+    if str(module_dir) not in sys.path:
+        sys.path.insert(0, str(module_dir))
+
+from automation_ui import Automations
+from desktop_runtime import Instance, login
+from triton_automation import Reading
+
+VERSION = "0.1.4alpha15"
 AFFILIATION = "Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project."
 TRADEMARKS = "Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners."
 HARDWARE_NOTICE = "Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk."
@@ -78,6 +94,7 @@ class Sample:
     analog: tuple
     tick: int
     motion: tuple
+    tick_us: int = 1
 
 
 def parse(buf, now):
@@ -87,7 +104,7 @@ def parse(buf, now):
     seq, keys, *axes = struct.unpack_from("<BI6h", buf, 1)
     axes += struct.unpack_from("<hhHhhH", buf, 20 if stamped else 18)
     tick = struct.unpack_from("<H" if stamped else "<I", buf, 32 if stamped else 30)[0]
-    return Sample(now, seq, keys, tuple(axes), tick, struct.unpack_from("<6h", buf, 34))
+    return Sample(now, seq, keys, tuple(axes), tick, struct.unpack_from("<6h", buf, 34), 32 if stamped else 1)
 
 
 GRIP_BITS = (29, 28)
@@ -251,7 +268,7 @@ class Channel:
         self.info = DeviceInfo(1)
         self.motion_owned = False
         self.motion_after = self.motion_tries = 0
-        self.signal = self.trace = None
+        self.signal = self.trace = self.orientation = None
         self.trail = deque(maxlen=512)
         self.label = label
         self.sample = self.battery = None
@@ -270,12 +287,11 @@ class Channel:
             or now < self.motion_after
             or now - self.sample.time > 0.15
             or now - self.imu_time < 0.5
-            or self.motion_tries >= 3
             or self.info.pending is not None
         ):
             return
         self.motion_tries += 1
-        self.motion_after = now + 1.5
+        self.motion_after = now + (1.5 if self.motion_tries < 3 else 8.)
         if set_motion(self.fd, True):
             self.motion_owned = True
 
@@ -294,6 +310,8 @@ class Channel:
         self.motion_tries = self.motion_after = 0
         self.sample = self.battery = self.rate = None
         self.imu_time = self.power_time = 0
+        if self.orientation:
+            self.orientation.reset()
         self.gaps = 0
         self.signal = None
         self.rate_start = self.rate_time = None
@@ -314,6 +332,10 @@ class Channel:
                 if self.trace is not None and self.trace.mode == RADIO:
                     self.trace.signal(t, dbm)
             return
+        # Power can be the first report after a connection gap. Clear the
+        # previous session before accepting either kind of controller data.
+        if self.sample and t - self.sample.time > 1 and buf[0] in (0x42, 0x43, 0x45, 0x47):
+            self.clear()
         if buf[0] == 0x43 and len(buf) >= 15:
             state, percent, mv, _, vin, _, iin, _ = struct.unpack_from("<BB6H", buf, 1)
             if percent <= 100:
@@ -327,13 +349,13 @@ class Channel:
         if s is None:
             return
         prev = self.sample
-        if prev and t - prev.time > 1:
-            self.clear()
-            prev = None
-        fresh = prev is not None and prev.tick != s.tick
+        fresh = prev is not None and prev.tick_us == s.tick_us and prev.tick != s.tick
         if prev:
             if fresh:
                 self.imu_time = t
+                self.motion_tries = 0
+                if self.orientation:
+                    self.orientation.ingest(s)
             if (s.seq - prev.seq) % 256 != 1:
                 self.gaps += 1
         self.sample = s
@@ -1109,6 +1131,19 @@ class ThemeMenu(QMenu):
             p.end()
 
 
+def tray_symbol(ink, paths):
+    image = QPixmap(24, 24)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(ink), 2., Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    for path in paths:
+        painter.drawPolyline([QPointF(x, y) for x, y in path])
+    painter.end()
+    return QIcon(image)
+
+
 class Monitor(QWidget):
     def __init__(self):
         super().__init__()
@@ -1117,6 +1152,9 @@ class Monitor(QWidget):
         self.setMinimumSize(840, 560)
         self.settings = QSettings("Triton", "Monitor")
         self.theme = THEMES.get(self.settings.value("theme", "Triton"), THEMES["Triton"])
+        self.exiting = False
+        self.closed_down = False
+        self.restore_model = False
         self.rx = Receiver(self)
         self.current = None
         self.held = self.frozen_radio = self.pinned = None
@@ -1154,7 +1192,7 @@ class Monitor(QWidget):
         self.themes.clicked.connect(self.theme_menu)
         QShortcut("T", self, activated=self.themes.click)
         self.source = self.button("Waiting", 562, 22, 150, MenuButton)
-        self.source.setToolTip("Choose a controller or automatically follow the active slot")
+        self.source.setToolTip("Choose a controller or open Automation (A)")
         self.source.clicked.connect(self.source_menu)
         QShortcut(Qt.Key.Key_Space, self, activated=self.pause)
         QShortcut("G", self, activated=lambda: self.group.button(GRIPS).click())
@@ -1167,12 +1205,241 @@ class Monitor(QWidget):
         self.about.setToolTip("About Triton (F1)")
         self.about.clicked.connect(self.show_about)
         QShortcut("F1", self, activated=self.about.click)
+        self.model = self.popout = self.motion_channel = None
+        QApplication.instance().applicationStateChanged.connect(self.focus_changed)
+        self.view3d = self.button("3D view", 228, 538, 102)
+        self.view3d.setCheckable(True)
+        self.view3d.setToolTip("Toggle 3D view (V)")
+        self.view3d.toggled.connect(self.toggle_model)
+        self.center = self.button("Recenter", 340, 538, 110)
+        self.center.setEnabled(False)
+        self.center.clicked.connect(self.recenter)
+        self.rules = self.button("Automation", 460, 538, 132)
+        self.rules.setToolTip("Edit automation rules (A)")
+        QShortcut("V", self, activated=self.view3d.click)
+        QShortcut("C", self, activated=self.recenter)
         self.set_icon()
+        self.automations = Automations(self, smoke_test="--smoke-test" in sys.argv)
+        QShortcut("A", self, activated=self.automations.open)
+        self.rules.clicked.connect(self.automations.open)
+        if "--smoke-test" not in sys.argv:
+            self.setup_tray()
+            self.restore_model = "--3d" in sys.argv or self.settings.value("model", False, type=bool) is True
         self.frame = QTimer(self)
         self.frame.setTimerType(Qt.TimerType.PreciseTimer)
         self.frame.timeout.connect(self.refresh)
         self.frame.start(16)
         self.refresh()
+
+    def setup_tray(self):
+        tray = self.automations.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray_menu = menu = QMenu(self)
+        menu.setObjectName("tray")
+        self.tray_status = menu.addAction("Waiting for controller")
+        self.tray_status.setEnabled(False)
+        menu.addSeparator()
+        self.tray_open = menu.addAction("Open Triton", self.automations.show_window)
+        self.tray_visibility = menu.addAction("Hide Triton", self.hide)
+        self.tray_model = menu.addAction("Pop out 3D controller", self.open_popout)
+        menu.addSeparator()
+        self.tray_rules = menu.addAction("Automation…", self.automations.open)
+        if WINDOWS:
+            self.tray_permissions = menu.addAction("Automation permissions…", self.automations.permissions)
+        self.login_action = menu.addAction("Start at sign-in", self.change_login)
+        menu.addSeparator()
+        self.quit_action = menu.addAction("Quit Triton", self.quit_triton)
+        self.tray_icons()
+        self.update_tray_menu()
+        menu.aboutToShow.connect(self.update_tray_menu)
+        QShortcut("Ctrl+Q", self, activated=self.quit_triton)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self.tray_click)
+        if QApplication.platformName() not in ("minimal", "offscreen"):
+            tray.show()
+        QShortcut("Ctrl+M", self, activated=self.toggle_window)
+
+    def tray_icons(self):
+        # Status notifier hosts paint their own menus. Export the artwork
+        # with each action so it also reaches the native desktop menu.
+        t = self.theme
+        self.tray_status.setIcon(self.windowIcon())
+        for action, ink, paths in (
+            (self.tray_open, t.left, [[(3,4),(21,4),(21,16),(3,16),(3,4)],[(12,16),(12,20)],[(7,20),(17,20)]]),
+            (self.tray_visibility, t.left, [[(5,6),(12,13),(19,6)],[(4,19),(20,19)]]),
+            (self.tray_model, t.right, [[(12,2),(21,7),(21,17),(12,22),(3,17),(3,7),(12,2)],
+                                        [(3,7),(12,12),(21,7)],[(12,12),(12,22)]]),
+            (self.tray_rules, t.third, [[(14,2),(4,14),(11,14),(10,22),(20,10),(13,10),(14,2)]]),
+            (self.quit_action, "#e87979", [[(10,4),(4,4),(4,20),(10,20)],[(9,12),(21,12)],[(16,7),(21,12),(16,17)]]),
+        ):
+            action.setIcon(tray_symbol(ink, paths))
+            action.setIconVisibleInMenu(True)
+        if WINDOWS:
+            self.tray_permissions.setIcon(tray_symbol(t.green, [
+                [(12,2),(20,5),(20,12),(18,17),(12,22),(6,17),(4,12),(4,5),(12,2)],
+                [(8,11),(11,14),(16,9)]]))
+            self.tray_permissions.setIconVisibleInMenu(True)
+        self.login_action.setIconVisibleInMenu(True)
+
+    def sync_login(self):
+        try:
+            enabled = login()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            enabled = None
+        state = {True: "On", False: "Off", None: "Unavailable"}[enabled]
+        self.login_action.setText(f"Start at sign-in    ·    {state}")
+        self.login_action.setEnabled(enabled is not None)
+        if getattr(self, "_login_icon", None) == (enabled, self.theme):
+            return
+        self._login_icon = (enabled, self.theme)
+        symbol = [[(4,12),(10,18),(20,6)]] if enabled else [[(5,12),(19,12)]]
+        self.login_action.setIcon(tray_symbol(self.theme.green if enabled else self.theme.dim, symbol))
+
+    def change_login(self):
+        try:
+            enabled = login(not login())
+            message = ("Triton will open next time you sign in." if enabled else
+                       "Triton will stay closed at next sign-in. This session keeps running.")
+            self.automations.tray.showMessage("Triton startup", message, QSystemTrayIcon.MessageIcon.Information, 3000)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            QMessageBox.warning(self, "Triton startup", str(exc))
+        self.sync_login()
+
+    def has_tray(self):
+        tray = self.automations.tray
+        return bool(tray and tray.isVisible() and QSystemTrayIcon.isSystemTrayAvailable())
+
+    def launch(self, request):
+        if self.exiting:
+            return
+        self.automations.show_window()
+        if request == "automations":
+            self.automations.open()
+        elif request == "model":
+            self.open_model()
+
+    def update_tray_menu(self):
+        self.sync_login()
+        self.tray_visibility.setVisible(self.isVisible() and not self.isMinimized())
+        self.tray_model.setText("Close 3D controller" if self.popout_active() else "Pop out 3D controller")
+        self.tray_model.setEnabled(self.view3d.isEnabled())
+
+    def tray_click(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.toggle_window()
+
+    def toggle_window(self):
+        if self.isVisible() and not self.isMinimized() and QSystemTrayIcon.isSystemTrayAvailable():
+            self.hide()
+        else:
+            self.automations.show_window()
+
+    def open_model(self):
+        self.automations.show_window()
+        self.view3d.setChecked(True)
+
+    def popout_active(self):
+        return bool(self.popout and self.popout.isVisible() and not self.popout.isMinimized())
+
+    def open_popout(self):
+        if self.popout_active():
+            self.popout.close()
+            return
+        if self.popout is None:
+            self.popout = self.new_model(None)
+            if self.popout is None:
+                return
+            self.popout.setWindowTitle("Triton  •  3D controller")
+            self.popout.setWindowIcon(self.windowIcon())
+            self.popout.resize(680, 400)
+            self.popout.setMinimumSize(290, 190)
+            self.popout.visibility_changed.connect(self.popout_changed)
+            QShortcut("C", self.popout, activated=self.popout.reset)
+            QShortcut("Esc", self.popout, activated=self.popout.close)
+            QShortcut("Ctrl+Q", self.popout, activated=self.quit_triton)
+        self.popout.showNormal()
+        self.popout.raise_()
+        self.popout.activateWindow()
+        QTimer.singleShot(500, self.check_model)
+
+    def popout_changed(self):
+        if not self.exiting:
+            self.update_tray_menu()
+            self.refresh()
+
+    def focus_changed(self, state):
+        # Keep tracking on a second display. Only rebase on return from
+        # another application, not when moving between Triton controls.
+        if state != Qt.ApplicationState.ApplicationActive or self.held:
+            return
+        if self.model and self.view3d.isChecked() and self.isVisible():
+            self.model.reset(keep_zoom=True)
+        if self.popout_active():
+            self.popout.reset(keep_zoom=True)
+        if self.motion_channel:
+            self.motion_channel.motion_after = monotonic() + .25
+
+    def recenter(self):
+        if self.model:
+            self.model.reset()
+            self.refresh()
+
+    def model_failed(self, error):
+        self.view3d.setChecked(False)
+        self.view3d.setEnabled(False)
+        self.view3d.setToolTip("3D unavailable. Check the model folder and OpenGL 3.3 support.")
+        if self.popout:
+            self.popout.close()
+        if self.automations.tray:
+            self.update_tray_menu()
+            self.automations.tray.showMessage("3D unavailable", self.view3d.toolTip())
+        print("3D view unavailable:", error, file=sys.stderr)
+
+    def new_model(self, parent):
+        path = Path(__file__).resolve()
+        folder = path.parent if path.name != "triton-monitor" else path.parent.parent / "share/triton-monitor"
+        asset = folder / "model/controller.glb"
+        if not asset.is_file() or QApplication.platformName() in ("offscreen", "minimal"):
+            self.model_failed("Missing artwork or graphics context")
+            return None
+        try:
+            from controller_view import ControllerView
+            model = ControllerView(parent, asset)
+            model.failed.connect(self.model_failed, Qt.ConnectionType.QueuedConnection)
+            other = self.popout or self.model
+            if other:
+                model.orient = other.orient
+            model.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+            model.addAction("Recenter", model.reset)
+            return model
+        except (ImportError, RuntimeError, OSError) as error:
+            self.model_failed(str(error))
+            return None
+
+    def toggle_model(self, enabled):
+        if enabled and self.model is None:
+            self.model = self.new_model(self)
+            if self.model is None:
+                return
+            self.place_model()
+        self.settings.setValue("model", enabled)
+        self.center.setEnabled(enabled)
+        if self.model:
+            self.model.setVisible(enabled)
+            if enabled:
+                self.model.reset(keep_zoom=True)
+                QTimer.singleShot(500, self.check_model)
+        self.face_key = None
+        self.refresh()
+        self.update()
+
+    def check_model(self):
+        if any(view and view.isVisible() and not view.isValid() for view in (self.model, self.popout)):
+            self.model_failed("OpenGL initialization failed")
+
+    def place_model(self):
+        if self.model:
+            self.model.setGeometry(round(self.ox + 32*self.scale), round(self.oy + 121*self.scale),
+                                   round(754*self.scale), round(404*self.scale))
 
     def show_about(self):
         dialog = QDialog(self)
@@ -1195,6 +1462,9 @@ class Monitor(QWidget):
         label(f"Triton  {VERSION}", 23, theme.text, True)
         label("Steam Controller monitor  •  GPL-3.0-only", 14, theme.left, True)
         layout.addSpacing(4)
+        label("3D artwork", 15, theme.text, True)
+        label("Adapted from Valve Corporation’s 2026 controller CAD. CC BY-NC-SA 4.0. "
+              "Noncommercial use only. See model/README.md for credits and changes.", 14, theme.soft)
         label("Trademarks and affiliation", 15, theme.text, True)
         label(AFFILIATION, 14, theme.soft)
         label(TRADEMARKS, 14, theme.soft)
@@ -1214,6 +1484,12 @@ class Monitor(QWidget):
         for size in (24, 48, 96, 256):
             icon.addPixmap(theme_icon(self.theme.name, size))
         self.setWindowIcon(icon)
+        if hasattr(self, "automations") and self.automations.tray:
+            self.automations.tray.setIcon(icon)
+            self.tray_icons()
+            self.sync_login()
+        if self.popout:
+            self.popout.setWindowIcon(icon)
 
     def button(self, name, x, y, w, widget=QPushButton):
         b = widget(name, self)
@@ -1233,6 +1509,7 @@ class Monitor(QWidget):
                 round(w * self.scale),
                 round(34 * self.scale),
             )
+        self.place_model()
         self.style_controls()
 
     def style_controls(self):
@@ -1242,6 +1519,11 @@ class Monitor(QWidget):
             QMenu {{color:{self.theme.control_text}; background:{self.theme.panel}; border:1px solid {self.theme.control_edge};
                 padding:5px; font:500 {max(10, round(14 * self.scale))}px '{SANS}';}}
             QMenu::item {{padding:7px 18px 7px 28px; border-radius:5px;}}
+            QMenu#tray {{padding:9px; border-radius:9px;}}
+            QMenu#tray::icon {{padding-left:8px;}}
+            QMenu#tray::item {{padding:9px 22px 9px 20px;}}
+            QMenu#tray::item:disabled {{color:{self.theme.left}; background:{self.theme.control};}}
+            QMenu#tray::separator {{height:1px; background:{self.theme.control_edge}; margin:5px 8px;}}
             QMenu#themes::item {{padding:8px 104px 8px 30px;}}
             QMenu::item:selected {{background:{self.theme.selected}; color:{self.theme.selected_text};}}
             QPushButton {{background:{self.theme.control}; border:1px solid {self.theme.control_edge}; color:{self.theme.control_text};
@@ -1292,35 +1574,59 @@ class Monitor(QWidget):
         self.refresh()
         self.update()
 
-    def capture(self, ch):
-        # Route data only to the selected channel and chart. The dock's latest
-        # state and the controller's live readouts are independent of history.
-        if ch is None or not self.isVisible() or self.isMinimized() or self.held:
+    def track_motion(self, ch):
+        # One sensor stream for both views. The standalone window never
+        # starts the dashboard's history, traces or touch trails.
+        dashboard = self.isVisible() and not self.isMinimized()
+        model = self.popout if self.popout_active() else (
+            self.model if dashboard and self.view3d.isChecked() else None)
+        if self.held or not (model or (dashboard and self.mode == GYRO)):
             ch = None
-        if ch is None and self.recording is None:
-            if not self.held:
+        if self.motion_channel is not ch:
+            if self.motion_channel:
+                self.motion_channel.orientation = None
+                self.motion_channel.release_motion()
+            self.motion_channel = ch
+            if ch:
+                ch.motion_after = monotonic() + .25
+        if ch:
+            target = model.orient if model else None
+            if ch.orientation is not target:
+                ch.orientation = target
+                if target:
+                    target.reset()
+
+    def capture(self, ch):
+        if not self.isVisible() or self.isMinimized() or self.held:
+            ch = None
+        if ch is self.recording and (ch is None or self.trace.mode == self.mode):
+            if ch is None and not self.held:
                 self.trace = None
             return
-        if ch is self.recording and self.trace.mode == self.mode:
-            return
-        if self.recording is not None:
-            self.recording.release_motion()
+        if self.recording:
             self.recording.trace = None
             self.recording.trail.clear()
         self.recording = ch
-        if ch is not None:
+        if ch:
             self.trace = ch.trace = Trace(self.mode)
-            if self.mode == GYRO:
-                ch.motion_after = monotonic() + 0.25
         elif not self.held:
             self.trace = None
 
     def hideEvent(self, event):
         self.capture(None)
+        if not self.popout_active():
+            self.track_motion(None)
+        if self.automations.tray:
+            self.tray_visibility.setVisible(False)
         super().hideEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self.automations.tray:
+            self.tray_visibility.setVisible(True)
+        if self.restore_model:
+            self.restore_model = False
+            QTimer.singleShot(0, lambda: self.view3d.setChecked(True) if not self.exiting else None)
         self.refresh()
 
     def source_menu(self):
@@ -1338,6 +1644,10 @@ class Monitor(QWidget):
             action.setChecked(self.pinned is ch)
             action.triggered.connect(lambda _, channel=ch: self.select_input(channel))
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.addSeparator()
+        menu.addAction("Automation…    A", self.automations.open)
+        if WINDOWS:
+            self.tray_permissions = menu.addAction("Automation permissions…", self.automations.permissions)
         menu.popup(self.source.mapToGlobal(self.source.rect().bottomLeft()))
 
     def select_input(self, ch):
@@ -1358,13 +1668,14 @@ class Monitor(QWidget):
             self.current = choices[0] if choices else None
         ch = self.current
         self.capture(ch if ch in choices else None)
+        self.track_motion(ch if ch in choices else None)
         if ch not in choices:
             self.is_docked = False
             return (now, IDLE, 0, None, [], None, 0, False, ch.label if ch else "", 0)
         if self.recording is ch:
             ch.info.poll(ch.fd, self.rx.pool, now)
-            if self.mode == GYRO:
-                ch.request_motion(now)
+        if self.motion_channel is ch:
+            ch.request_motion(now)
         bits = ch.sample.keys
         for i, until in enumerate(ch.lit):
             if until > now:
@@ -1402,6 +1713,10 @@ class Monitor(QWidget):
             self.held = tuple(vals)
             self.frozen_radio = self.rx.radio(self.current, vals[0])
             self.capture(None)
+            self.track_motion(None)
+        if self.automations.engine:
+            self.automations.cancel_pending()
+            self.automations.engine.sessions.clear()
         self.refresh()
         self.update()
 
@@ -1435,17 +1750,57 @@ class Monitor(QWidget):
             self.cursor_time = None
             self.update()
 
+    def run_automations(self, now):
+        readings = {}
+        for ch in self.rx.active(now):
+            dock = self.rx.dock_for(ch) if ch.slot else None
+            if dock:
+                dock.info.poll(dock.fd, self.rx.pool, now)
+            fresh = ch.battery and 0 <= now - ch.power_time < POWER_MAX_AGE
+            readings[ch] = Reading(
+                ch.sample.keys,
+                ch.sample.time,
+                ch.battery[1] if fresh else None,
+                (dock.last or dock.info.dock) if dock else "",
+                dock.since if dock else 0,
+                docked(ch, dock, now),
+                str(ch.slot) if ch.slot else "usb",
+            )
+        self.automations.step(now, readings)
+
     def refresh(self):
         if self.held and self.view is self.held:
             return
         self.view = self.held or self.snapshot()
         n = self.view[-1]
-        self.source.setEnabled(bool(self.rx.channels) and not self.held)
+        self.source.setEnabled(not self.held)
+        if self.automations.engine and not self.held:
+            self.run_automations(self.view[0])
         title = self.view[-2] or "Auto select"
         if self.source.text() != title:
             self.source.setText(title)
         # Check at 60 Hz but avoid repainting a stationary device at that rate.
         now, s, keys, _, _, _, _, motion, *_ = self.view
+        if self.automations.tray:
+            power = self.view[3]
+            status = "Docked" if self.is_docked else "Undocked"
+            if not n:
+                status = "Waiting for controller"
+            elif power:
+                status += f"   ·   {power[1]}%"
+            if self.current and self.current.signal and now - self.current.signal[0] < 3:
+                status += f"   ·   {self.current.signal[1]} dBm"
+            if self.held:
+                status += "   ·   Paused"
+            else:
+                status += "   ·   Rules " + self.automations.mode
+            if self.tray_status.text() != status or not self.automations.tray.toolTip():
+                self.tray_status.setText(status)
+                self.automations.tray.setToolTip("Triton   ·   " + status)
+        if self.model and self.view3d.isChecked() and self.isVisible() and not self.isMinimized():
+            self.model.sync(s, keys, self.theme)
+        if self.popout_active():
+            self.popout.sync(s, keys, self.theme)
         state = (self.current, keys, bool(self.held), motion, self.is_docked)
         a = s.analog
         if (
@@ -1470,15 +1825,44 @@ class Monitor(QWidget):
         ):
             self.update()
             self.last_draw = now
-        target = 160 if self.held or not n or self.isMinimized() else 16 if now < self.fast_until else 40
+        visible = (self.isVisible() and not self.isMinimized()) or self.popout_active()
+        target = 160 if self.held or not n or not visible else 16 if now < self.fast_until else 40
         if self.frame.interval() != target:
             self.frame.setInterval(target)
 
+    def quit_triton(self):
+        self.shutdown()
+        QApplication.quit()
+
     def closeEvent(self, event):
-        self.capture(None)
-        self.frame.stop()
-        self.rx.stop()
+        if not self.exiting and self.has_tray():
+            self.hide()
+            event.ignore()
+            return
+        self.shutdown()
         event.accept()
+        if getattr(self, "standalone", False):
+            QApplication.quit()
+
+    def shutdown(self):
+        if self.closed_down:
+            return
+        self.exiting = self.closed_down = True
+        self.automations.apply("Off", [])
+        self.capture(None)
+        self.track_motion(None)
+        self.frame.stop()
+        if self.popout:
+            self.popout.cleanup()
+            self.popout.close()
+        if self.model:
+            self.model.cleanup()
+        if self.automations.editor:
+            self.automations.editor.close()
+        if self.automations.tray:
+            self.automations.tray.hide()
+        self.rx.stop()
+        self.settings.sync()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -1592,7 +1976,9 @@ class Monitor(QWidget):
             brush.end()
         # Rebuild the shell only when buttons, contact or display scale change.
         key = (bits, bool(n), self.grid.cacheKey())
-        if self.face_key != key:
+        if self.view3d.isChecked():
+            p.drawPixmap(QPointF(22, 78), self.grid)
+        elif self.face_key != key:
             self.face = self.grid.copy()
             brush = QPainter(self.face)
             brush.translate(409 - 22, 327 - 78)
@@ -1601,7 +1987,8 @@ class Monitor(QWidget):
             Art(brush, self.theme).controls(bits, bool(n))
             brush.end()
             self.face_key = key
-        p.drawPixmap(QPointF(22, 78), self.face)
+        if not self.view3d.isChecked():
+            p.drawPixmap(QPointF(22, 78), self.face)
         signal = radio.signal if n else None
         if signal is not None:
             d.txt(
@@ -1622,12 +2009,13 @@ class Monitor(QWidget):
         d.txt(364, 100, 110, str(radio.controller_fw or "—"), 13, self.theme.text, START, False, True)
         d.txt(542, 100, 110, "Puck FW", 13, self.theme.soft, END, True)
         d.txt(663, 100, 105, str(radio.puck_fw or "—"), 13, self.theme.text, START, False, True)
-        p.save()
-        p.translate(409, 327)
-        p.scale(1.29, 1.29)
-        p.translate(-400, -219)
-        d.moving_controls(s, bits, trail)
-        p.restore()
+        if not self.view3d.isChecked():
+            p.save()
+            p.translate(409, 327)
+            p.scale(1.29, 1.29)
+            p.translate(-400, -219)
+            d.moving_controls(s, bits, trail)
+            p.restore()
         if n:
             for i, c in enumerate((self.theme.left, self.theme.right)):
                 x = (47, 647)[i]
@@ -1643,19 +2031,9 @@ class Monitor(QWidget):
                     START,
                     True,
                 )
-            d.txt(242, 555, 334, "Grip Sense", 13, self.theme.dim, CENTER)
         else:
-            msg = (
-                "Cannot open the controller. Check device access."
-                if self.rx.denied
-                else "Selected slot is idle. Choose Auto select or wake the controller."
-                if self.pinned
-                else "Press Steam to wake the controller."
-                if self.rx.channels
-                else "Connect the puck or plug the controller into USB."
-            )
-            d.box(100, 524, 618, 46, 10, self.theme.control, self.theme.edge)
-            d.txt(101, 547, 616, msg, 16, self.theme.text, CENTER, True)
+            msg = "Access denied" if self.rx.denied else "Wake controller" if self.rx.channels else "Connect controller"
+            d.txt(41, 555, 182, msg, 13, self.theme.soft, START, True)
         self.details(d, s, bits, moving, n)
         self.scope(d, now, radio, moving, n)
 
@@ -1741,12 +2119,12 @@ class Monitor(QWidget):
                 message = ("Wake the controller to view motion.",)
             elif self.held:
                 message = ("Resume to view live motion.",)
-            elif self.mode != GYRO:
-                message = ("Select Gyro or press 4 to start the", "gyroscope and accelerometer.")
+            elif self.mode != GYRO and not self.view3d.isChecked():
+                message = ("Open 3D view or select Gyro to start", "the gyroscope and accelerometer.")
             elif self.current and self.current.motion_tries >= 3:
                 message = (
-                    "No fresh motion data. Reselect Gyro",
-                    "after switching to another chart to retry.",
+                    "Motion stream stalled.",
+                    "Triton will retry automatically.",
                 )
             else:
                 message = ("Requesting motion data…",)
@@ -1968,9 +2346,25 @@ class Monitor(QWidget):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    app.setApplicationName("Triton")
     app.setApplicationVersion(VERSION)
     app.setDesktopFileName("triton-monitor")
+    smoke = "--smoke-test" in sys.argv
+    request = ("automations" if "--automation" in sys.argv or "--automations" in sys.argv else
+               "model" if "--3d" in sys.argv else "show")
+    if not smoke:
+        try:
+            instance = Instance()
+            if not instance.acquire(request):
+                sys.exit(0)
+        except OSError as exc:
+            QMessageBox.warning(None, "Triton startup", str(exc))
+            sys.exit(1)
+    app.setQuitOnLastWindowClosed(False)
     win = Monitor()
+    win.standalone = True
+    if not smoke:
+        instance.requested.connect(win.launch)
     if os.getenv("XDG_CURRENT_DESKTOP") == "Hyprland":
         win.setFixedSize(1200, 800)
 
@@ -1979,13 +2373,15 @@ if __name__ == "__main__":
             win.setMaximumSize(16777215, 16777215)
 
         QTimer.singleShot(500, allow_resize)
-    win.show()
-    if "--smoke-test" in sys.argv:
+    win.launch("show" if smoke else request)
+    if smoke:
         app.processEvents()
         if win.grab().isNull():
             sys.exit(1)
         QTimer.singleShot(300, app.quit)
-    app.aboutToQuit.connect(win.close)
+    app.aboutToQuit.connect(win.shutdown)
+    if not smoke:
+        app.aboutToQuit.connect(instance.close)
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: app.quit())
     sys.exit(app.exec())

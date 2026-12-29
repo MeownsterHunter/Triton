@@ -10,7 +10,7 @@ Triton shows live input, battery status and wireless signal strength for the 202
 
 ## Install
 
-Download your package and `SHA256SUMS` from the [same release](https://github.com/MeownsterHunter/Triton/releases/latest). Both packages are unsigned. Run the commands below in your download folder.
+Download your package and `SHA256SUMS` from the [same release](https://github.com/MeownsterHunter/Triton/releases/latest). Builds are unsigned. The installer, tray, 3D view and automation features described below are on the `dev` branch and are not included in v0.1.3. Run the commands below in your download folder.
 
 ### Arch Linux
 
@@ -23,7 +23,13 @@ Reconnect the Puck or USB-C cable so the new udev rules take effect. Open Triton
 
 ### Windows x64
 
-Windows support is experimental. Automated tests cover input reports and startup. So far, only the Arch build has been tested with a physical controller.
+Windows support is experimental. Only the Arch build has been tested with a physical controller.
+
+The setup wizard installs Triton for your Windows account and adds a Start menu entry. **Start at sign-in** is optional. Choose which actions live controller rules can perform. New installations start with all four permissions off. You can allow display wake, Steam Big Picture, launching selected applications, and notifications or bringing Triton forward independently. Triton can switch numbered workspaces on Hyprland. It does not yet switch Windows virtual desktops, so **Focus workspace** appears grayed out on Windows.
+
+Right-click the tray icon and choose **Automation permissions** to review your choices. The same controls are in **Automation → File**. A denied permission blocks the entire rule from going live. Changing permissions while Live switches the engine to Preview. Review the rules before applying Live again. Imports cannot grant permissions. Quit Triton before updating or uninstalling. Uninstall removes startup and action permissions and keeps your saved rules.
+
+For the portable ZIP, choose a permanent folder before enabling startup. If you move it, turn startup off and back on from the new location.
 
 Run this in PowerShell and compare the hash with the ZIP entry in `SHA256SUMS`.
 
@@ -52,18 +58,104 @@ Press `Space` to pause or resume. Press `T` to preview the 11 themes, then click
 
 Hover over **Controller FW** or **Puck FW** for the firmware build date in UTC. A dash means the build ID is unavailable.
 
+## 3D view and tray
+
+Click **3D view** or press `V` to switch between the input map and an articulated controller. The model starts level, with the buttons facing up. Leave the window visible to watch it move while you play. Switching back to Triton sets your current hold as neutral and keeps your zoom. Drag to rotate the camera and scroll to zoom. Double-click or press `C` to reset both the camera and zoom.
+
+The gyroscope tracks turns and the accelerometer helps correct tilt. Heading can still drift. Buttons, sticks, pad touch positions and grip indicators work without motion. If OpenGL 3.3 or the optional model is unavailable, use the 2D map.
+
+Triton opens the monitor on every launch, including sign-in. Launching it again brings back the running window. Right-click the tray icon for **Open Triton**, **Automation**, **Start at sign-in** and **Quit Triton**. The menu also shows battery, dock, signal and automation status.
+
+Choose **Pop out 3D controller** in the tray for a separate, resizable controller window. Press `Esc` in that window to close it. Both views share one sensor stream.
+
+Closing the dashboard or pressing `Ctrl+M` hides it in the tray. Hiding stops chart capture. Triton releases its motion stream once the last view using it is hidden or closed. Monitoring and rules continue. **Quit Triton** or `Ctrl+Q` stops monitoring, cancels pending actions and exits the app. Programs already opened by a rule stay open. On desktops without a tray, closing the window exits.
+
+**Start at sign-in** shows the saved On or Off setting. Changing it affects your next sign-in and leaves this session running. Windows uses the current user's Run entry. Linux uses desktop autostart or a user unit on Hyprland sessions with the Hyprland session target. Quit stays in effect until you open Triton again or sign in with startup enabled.
+
+## Automation
+
+Press `A` in Triton or launch with `--automation`. New profiles start **Off**. Choose **Try an example** to edit a pickup rule.
+
+The mode applies to all enabled rules. Open **Mode** to see what each option does. If you choose a different mode, the current one stays active until you click **Apply**.
+
+| Mode | What happens | When to use it |
+| --- | --- | --- |
+| Off | Rules stay saved. Controller events are ignored. | Edit rules or stop automation. |
+| Preview | Real controller matches appear in **Activity**. No actions run. | Check that picking up the controller triggers your rule. |
+| Live | Matches run the configured actions, even while Triton is in the tray. | Wake the display or open Steam on pickup. |
+
+1. Drag a trigger from **Step library** into **Rule flow**. Each trigger starts a rule.
+2. Drag any conditions below the trigger. **Grip contact** checks which hand touches the controller after pickup. **Connection** filters by USB-C, Puck or slot. **Battery level** requires a fresh reading at or above your chosen percentage.
+3. Drag up to eight actions into the rule in the order you want them to run. Click a step in **Rule flow** to edit it. A line shows where a dragged step will land.
+4. **Simulate rule** simulates a match and highlights each step. It sends no commands. Existing Live rules continue to run.
+5. Choose **Preview** and click **Apply** to save your rules and watch real controller events in **Activity**. Select **Live** and **Apply** when you want the actions to run. **Stop now** immediately switches saved rules off, even with an unfinished draft.
+
+Drag a step to move it and everything below it. Shift-drag moves just one condition or action. Drag empty space to pan, scroll to zoom, or click **Fit** to see all rules. Delete removes the selected step or the entire rule if you select its trigger. Use `Ctrl+Z` to undo and `Ctrl+Shift+Z` to redo.
+
+**Apply** (`Ctrl+S`) saves complete rules and their positions in your local profile. Closing the editor keeps unfinished edits until Triton quits. **File → Revert to saved rules** restores the last applied version. Rules work in the tray. Pausing Triton pauses the engine.
+
+### Triggers
+
+- **Lift from Puck** requires powered dock contact. Set the minimum dock time, the delay after removal and how long to wait for fresh grip data. Choose either grip, both, the left, the right or no grip requirement. Left and right also accept both hands. Redocking cancels a pending pickup.
+- **Dock with power** requires Puck contact and at least 4 V from the controller. It works with a full battery.
+- **Battery** runs an action when charge **Falls to** a percentage (1–99%) or **Rises to** one (1–100%). For example, notify at 20% on discharge or 100% on charge. The rule waits for charge to move back three percentage points or reach the opposite limit before it can fire again.
+- **Disconnect** includes sleep and loss of input reports.
+- **Button combo** uses a configurable hold time on one controller. Steam still receives both buttons.
+
+### Actions
+
+Triton can show a notification, open Steam Big Picture, bring Triton forward or launch an executable chosen on this computer. Hyprland adds numbered workspaces. Display wake is available on Windows and Hyprland while the PC is running. The combined wake and Big Picture action remains available for older rules. No action unlocks the desktop or changes audio devices.
+
+Steps issue requests in order and stop on failure. On Hyprland, put **Wake display → Focus workspace → Steam Big Picture** under a pickup event with **Grip contact** set to either grip. Triton checks display state, waits for a normal unlock and verifies Big Picture focus on the selected workspace. Redocking cancels the pending pickup. Disable any older independent pickup script before enabling the equivalent rule. A rule’s cooldown applies across its selected controllers. Hover over a grayed-out action to see which desktop it requires. If an imported rule contains an unavailable action, remove that step or disable the rule before switching to Live.
+
+### Sharing rules
+
+**File → Export JSON** writes the list of staged rules. **File → Import JSON** merges a file into the draft and selects Preview. Existing active settings remain in effect until you click **Apply**. Files cannot choose Live mode or supply executable paths. A launch action asks the recipient to choose an application locally. Review every rule before switching to Live.
+
+For example, this rule watches the second Puck slot and brings up Triton when the left grip is touched after pickup.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    {
+      "event": "pickup",
+      "source": "2",
+      "grip": "left",
+      "dock_ms": 1500,
+      "settle_ms": 300,
+      "window_ms": 4000,
+      "cooldown_ms": 5000,
+      "actions": [{"action": "show"}]
+    }
+  ]
+}
+```
+
+Each rule requires an `event` and an `actions` array. Optional fields include `enabled`, `source` (`all`, `usb`, `puck`, or `1` through `4` as strings) and `cooldown_ms`. Event IDs are `pickup`, `dock`, `low`, `lost` and `chord`. Pickup grip choices are `left`, `right`, `either`, `both` and `any` (no grip required). For pickup, dock or button events, set `minimum` to require a battery percentage from 1 to 100. For **Battery** (event ID `low`), set `value` to the percentage. Add `"rising": true` to trigger on increasing charge. Existing rules trigger on falling charge. For a chord, set `first`, `second` and `hold_ms`. The action IDs are `notify`, `display`, `steam`, `wake` (combined), `show`, `launch` and `workspace`. For a workspace action include an integer `workspace` from 1 to 99.
+
 ## Dock status
 
 Triton shows **Docked** once the Puck reports contact and the controller reports at least 4.0 V of input voltage. Allow a few seconds for the first reading. It expires after eight seconds.
 
 A full controller can draw 0 mA and still show **Docked**. Triton can't measure contact resistance.
 
+## Known issue
+
+### The PC wakes but the controller stays disconnected
+
+**Status — Can't fix in Triton.** On a Lenovo ThinkStation P520 running Arch Linux, the first Steam button press woke the PC from deep sleep (S3). The controller stayed disconnected.
+
+Press **Steam** once to wake the PC. Wait for it to resume. If the controller is still disconnected, press **Steam** again to reconnect it.
+
+The Puck also lost its wireless connection when we suspended just the Puck over USB with Triton closed. Triton can't run rules while the PC sleeps or detect a grip until the controller reconnects. The cause of the second press is still unclear. With only the display in standby, a pickup rule worked on the same PC.
+
 ## Troubleshooting
 
 - If input stops, wake the controller and check the source menu. On Windows, close other apps using the controller.
 - If the signal chart is empty, select a Puck slot. Signal strength is only available over wireless.
 - If a grip stays lit, press `G` and compare the readings on and off the Puck. Let go of the controller each time.
-- If motion stops, reopen Gyro. Triton uses an existing motion stream or requests one while the chart is visible. It releases its own stream when you switch charts, pause, minimize or quit.
+- Triton automatically retries a stalled motion stream. It uses an existing motion stream or requests one while Gyro or the 3D view is visible. It releases its own stream when neither view needs it, or when you pause, hide, minimize or quit.
 
 When [reporting a bug](https://github.com/MeownsterHunter/Triton/issues), include your OS, Triton version, connection type and steps to reproduce it. Omit serial numbers and device paths.
 
@@ -86,7 +178,7 @@ bash packaging/arch/build.sh
 <details>
 <summary>Windows x64</summary>
 
-Use PowerShell with 64-bit Python 3.12.
+Use PowerShell with 64-bit Python 3.12 and NSIS 3. The build produces a portable ZIP and a per-user setup wizard. Pass `--portable-only` to skip NSIS.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -97,7 +189,7 @@ py -3.12 -m venv .venv
 
 </details>
 
-To skip packaging, install the dependencies and run `python Triton.py`. Keep `themes/` beside the script. Add `--smoke-test` to render one frame and exit.
+To skip packaging, install the dependencies and run `python Triton.py`. Keep `controller_view.py`, `model/`, `themes/`, `automation_ui.py`, `blocks.py`, `desktop_runtime.py`, `hypr_actions.py`, `triton_automation.py` and `winhid.py` beside the script. Add `--smoke-test` to render one frame and exit.
 
 ## License and notices
 
@@ -113,3 +205,8 @@ Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valv
 Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk.
 
 </details>
+
+
+## Optional controller model
+
+The [3D artwork](model/README.md) adapts Valve Corporation's 2026 controller CAD. It is separately licensed under [CC BY-NC-SA 4.0](model/LICENSE.txt) for noncommercial use. Keep its credits and license with the model. Triton's code remains GPL-3.0-only and runs in 2D without the artwork.
