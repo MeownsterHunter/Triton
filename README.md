@@ -12,7 +12,8 @@ See your **2026 Steam Controller** move in 3D as you play. Check your battery an
 
 [Release notes][release] · [All releases][releases] · [Checksums][checksums] · [Verify a download](docs/guide.md#verify-a-download)
 
-Windows x64 support is experimental. Windows may warn about an unknown publisher because the builds are unsigned.
+- **Windows x64** support is experimental. Windows may warn about an unknown publisher because the builds are unsigned.
+- We tested Triton on **Arch Linux** with [Hyprland](https://hypr.land/), a tiling Wayland compositor. We haven't tested it with non-tiling window managers or compositors. On Linux, **Wake display** and **Focus workspace** require Hyprland.
 
 ## Connect your controller
 
