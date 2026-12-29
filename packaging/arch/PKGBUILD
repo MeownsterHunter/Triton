@@ -1,13 +1,17 @@
 # Maintainer: MeownsterHunter
 pkgname=triton-monitor
-pkgver=0.1.4
+pkgver=0.1.5alpha1
 pkgrel=1
 pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
 arch=('any')
 url='https://github.com/MeownsterHunter/Triton'
 license=('GPL-3.0-only' 'CC-BY-NC-SA-4.0' 'OFL-1.1')
-depends=('python' 'pyside6' 'udev')
-_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/55db8caa2c9a1bf94866a35c4d99aeefca42c21d"
+depends=('hicolor-icon-theme' 'pyside6' 'python' 'udev')
+optdepends=(
+    'hyprland: wake the display and switch workspaces'
+    'steam: open Big Picture from automation rules'
+)
+_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/78f0bb0d6debd9df9d5dce961295c4755160b2a1"
 source=(
     "${_raw}/Triton.py"
     "${_raw}/controller_view.py"
@@ -61,7 +65,7 @@ source=(
     "${_raw}/themes/Sand.png"
 )
 sha256sums=(
-    '665a3d2978164cafd94087f33376cd8f650cdc61208a60b68615f95e26784184'
+    '5f83a51e6625ea8d045b830a2a7f33b625351d46509dfd839554b58b66e25ba0'
     '9cb68016ffd961ae8c7776ffd83c3ce2958fbfdbb0946507cc3e9a81badda9c5'
     '3c32bbb82a295cd3de42e9b95c3bbdf95af63be37b3c117e73ff6953a8ad6d25'
     '06c93801e21e42938db0add8e2b00cae66bbbe20b90a247f538181df9dd7256e'
@@ -73,21 +77,21 @@ sha256sums=(
     '14471372ce05c3ce94463346ab03e15a9b4d4ef79886116bc081d1e68cee18e3'
     '14471372ce05c3ce94463346ab03e15a9b4d4ef79886116bc081d1e68cee18e3'
     '14471372ce05c3ce94463346ab03e15a9b4d4ef79886116bc081d1e68cee18e3'
-    '5541cdfc4138e46de29bb94e485a6bb450fff7043dabf715d61557d10857ab59'
-    'cdbd2b8d57fb585650c596d7c007fca436f62acf9879ec4127c22ec3eb0dc182'
-    'b05cbe56c1f41cc864e26fda012a5b9a7ca08e1b43d29e3bf56dddf758742274'
-    'e007f9621fe62999f9e2d368a9b9c1ab28e7014889aee4fe1e9022d8221e5f06'
-    '303d21636bd944dc890851beb94e5d6cd366d8cb1272a21b2bfc1225fd114a5d'
-    'e7dca0b6ce77d446001e6b1b03e6b1ff3728e1b8ae0f3d7fb97fe8bb02c651bb'
-    'afefc8815b4062d820c892f53e7b8cdfa7b461c9ffbd4c9d68ca437eb55941a1'
-    '8b99e2c516e73ece549d863ae86938f9e36119dbd97bc897538061c6982aafdb'
-    '9dc81961da39447dc373a9a1d615236d5b9739dcf628ef7007c3143f0c3b63ae'
-    '60a18cdf35469f4c92a1da1e1367059dfd8f540d6608ffa931e9f14a3ef5c080'
-    '12dbde64eea27e95358ab4f25b6a29469b4eb306b2587011304c98edc4a2b54c'
-    '064da951ab5032cf649cf77a7be2c2d0b044ae16526c51b39bd20475d398587f'
+    'e80f903c8b31953d458cd5262a0aaa1f572f31cac97d98d4e1f223f46845b74a'
+    'f0f43f4c3c82b6c4d21a95329cedc539205ee743471860d236e2396d23b850d1'
+    '9197c17a611af0a41823e103599c0f522f9b0e32343709bd7e6f66ade481f729'
+    'eaf4a143578af453a1e2b3a8f2e5ef5297198eb6ac3535829a26d844a2dd45f4'
+    'd15a4691e8ea82a256f45b68afb96f9d49022af1fe2d1e55f648cb3ce97c260f'
+    '834cd8d80d8241f8839dc031e5c247e954c73f852ee915340740734915e9d2a8'
+    'f8b8bb4632b80f8b0231ae2260f1714462eb4357e79616d605a71d1f1a0ec046'
+    'd696da7301766db03a69eac2b733937fa82bc730b17bdfce654107532e39b6ad'
+    'b8363129b6af0d642133e5a8ce9f4d5b3459e6f9930ede1e346a50c04acd8846'
+    '91ac9e9ce053df2e7cc5c2b80dd0ab8b3f8e9afc98a98d117fb0115cdab788ff'
+    'a783c2d8faf7e5a29f6179cef551b425d7e44aff5dd17b91e02d574f32607b39'
+    '874e379646f626bc50069deba3beae0621ca14218f41e508fcd28b86e7fa53c1'
     '7e10ac7e2a083c5c7843fc0f90c223a399095ac65afe245ed6cecec2d97a4699'
     '2b23ca7be78447383c7730e61041cddb7c9b676718855dd758d355a74c7df7b8'
-    'a339d049ac80bcc1aa73c261615deb520f283b681b1d05e56777976b758d1a2b'
+    'c1742e4ac46d189ad513b758524611e80285a518b78a06de2ff716701c3b4576'
     '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
     'e7b6bb0f87edb92d3338e94a5c6db62bcb7acc329efbc1f22edc3be811b1d1f3'
     '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
