@@ -1,6 +1,6 @@
 # Maintainer: MeownsterHunter
 pkgname=triton-monitor
-pkgver=0.1.5alpha2
+pkgver=0.1.5alpha3
 pkgrel=1
 pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
 arch=('any')
@@ -11,7 +11,7 @@ optdepends=(
     'hyprland: wake the display and switch workspaces'
     'steam: open Big Picture from automation rules'
 )
-_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/cc59724732a2427f490b19993f232cf17b8f62bd"
+_raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/1b6fe6185e33eb04a2c19bce719b72eeeeeaa314"
 source=(
     "${_raw}/Triton.py"
     "${_raw}/controller_view.py"
@@ -65,7 +65,7 @@ source=(
     "${_raw}/themes/Sand.png"
 )
 sha256sums=(
-    '1c83db4ee6b2bdbe15bd5138d1f8f033397d678f6134d17e2de20d5a3a64b9b4'
+    '02c50a6173e2fa07110991d685f47eef1949db3b67ea2393cdbef5ca6f044b22'
     '9cb68016ffd961ae8c7776ffd83c3ce2958fbfdbb0946507cc3e9a81badda9c5'
     '3c32bbb82a295cd3de42e9b95c3bbdf95af63be37b3c117e73ff6953a8ad6d25'
     '06c93801e21e42938db0add8e2b00cae66bbbe20b90a247f538181df9dd7256e'
@@ -87,8 +87,8 @@ sha256sums=(
     'd696da7301766db03a69eac2b733937fa82bc730b17bdfce654107532e39b6ad'
     'b8363129b6af0d642133e5a8ce9f4d5b3459e6f9930ede1e346a50c04acd8846'
     '91ac9e9ce053df2e7cc5c2b80dd0ab8b3f8e9afc98a98d117fb0115cdab788ff'
-    'a919fcfcaf27614812839e79097f4aa86ec95c21643006169fd3841caef6b1c4'
-    '874e379646f626bc50069deba3beae0621ca14218f41e508fcd28b86e7fa53c1'
+    '779b6d8c4763ad721ff67ac6dbc93d9fe52120f4cf9326d33644c9aebfedaca9'
+    '625bdd002d5b8006de4e888125c394731db51a4243a2e946631f048e8d033828'
     '7e10ac7e2a083c5c7843fc0f90c223a399095ac65afe245ed6cecec2d97a4699'
     '2b23ca7be78447383c7730e61041cddb7c9b676718855dd758d355a74c7df7b8'
     'c1742e4ac46d189ad513b758524611e80285a518b78a06de2ff716701c3b4576'
