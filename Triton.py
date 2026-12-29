@@ -33,6 +33,7 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontMetrics,
     QIcon,
     QLinearGradient,
     QPainter,
@@ -66,14 +67,16 @@ if not getattr(sys, "frozen", False):
     if str(module_dir) not in sys.path:
         sys.path.insert(0, str(module_dir))
 
+import i18n
+from i18n import mark, tr
 from automation_ui import Automations
 from desktop_runtime import Instance, login
 from triton_automation import Reading
 
 VERSION = "0.1.4alpha15"
-AFFILIATION = "Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project."
-TRADEMARKS = "Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners."
-HARDWARE_NOTICE = "Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk."
+AFFILIATION = mark("Triton is an independent, open-source project. Valve Corporation does not sponsor, endorse, or support Triton and is not affiliated with the project.")
+TRADEMARKS = mark("Valve, Steam, and the Steam logo are trademarks or registered trademarks of Valve Corporation. Triton refers to the Steam Controller and Steam Controller Puck to identify compatible hardware. All other trademarks belong to their respective owners.")
+HARDWARE_NOTICE = mark("Triton is an unofficial hardware monitoring utility. Sensor readings and diagnostic information are provided for informational purposes only. Use Triton at your own risk.")
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
     import winhid
@@ -108,7 +111,7 @@ def parse(buf, now):
 
 
 GRIP_BITS = (29, 28)
-POWER = {0: "Reset", 1: "On battery", 2: "Charging", 3: "Checking power", 4: "Full"}
+POWER = {0: mark("Reset"), 1: mark("On battery"), 2: mark("Charging"), 3: mark("Checking power"), 4: mark("Full")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,7 +273,7 @@ class Channel:
         self.motion_after = self.motion_tries = 0
         self.signal = self.trace = self.orientation = None
         self.trail = deque(maxlen=512)
-        self.label = label
+        self._label = label
         self.sample = self.battery = None
         self.power_time = self.imu_time = 0
         self.rate = None
@@ -279,6 +282,10 @@ class Channel:
         self.reports = 0
         self.gaps = 0
         self.fd = self.watcher = None
+
+    @property
+    def label(self):
+        return tr("Puck slot {slot}", slot=self.slot) if self.slot else self._label
 
     def request_motion(self, now):
         # Observe first so streams already started by Steam stay under its control.
@@ -298,7 +305,7 @@ class Channel:
     def release_motion(self):
         if self.motion_owned and self.fd is not None:
             if not set_motion(self.fd, False):
-                print("Could not stop the requested motion stream.", file=sys.stderr)
+                print(tr("Could not stop the requested motion stream."), file=sys.stderr)
         self.motion_owned = False
         self.motion_tries = 0
 
@@ -407,6 +414,7 @@ class Receiver:
     def __init__(self, owner):
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.channels = {}
+        self.puck_present = False
         self.denied = False
         self.timer = QTimer(owner)
         self.timer.timeout.connect(self.scan)
@@ -429,6 +437,8 @@ class Receiver:
         except OSError:
             self.denied = True
             return
+        # A sleeping controller and a denied HID handle both leave the USB Puck present.
+        self.puck_present = any(2 <= interface <= 6 for _, _, interface in present)
         for dev in self.channels.keys() - {row[0] for row in present}:
             self.remove(dev)
         for dev, name, interface in present:
@@ -452,7 +462,7 @@ class Receiver:
             elif interface == 0:
                 ch = Channel("USB-C", port)
             else:
-                ch = Channel(f"Puck slot {interface - 1}", port, interface - 1)
+                ch = Channel("Puck", port, interface - 1)
             self.channels[dev] = ch
             ch.fd = fd
             ch.info.path = dev
@@ -472,6 +482,8 @@ class Receiver:
         if not ch:
             return
         for _ in range(128):
+            if ch.fd is None:  # Shutdown can interrupt this drain loop.
+                return
             try:
                 raw = winhid.receive(ch.fd) if WINDOWS else os.read(ch.fd, 128)
             except BlockingIOError:
@@ -559,12 +571,24 @@ class Theme:
         self.left, self.right, self.third, self.green = left, right, third, green
         light = QColor(bg).lightness() > 128
         self.light = light
+        self.undocked_fill = mix(green, "#91ffbf", 0.80) if light else green
+        self.docked_fill = green if light else mix(panel, green, 0.14)
+        self.docked_edge = green if light else mix(panel, green, 0.4)
+        self.docked_ink = "#ffffff" if light else green
         self.soft = mix(panel, text, 0.76)
         self.dim = mix(panel, text, 0.70 if light else 0.61)
         self.edge = mix(panel, text, 0.18 if light else 0.13)
         self.control = mix(panel, text, 0.065)
         self.control_edge = mix(panel, text, 0.24 if light else 0.19)
         self.control_text = mix(panel, text, 0.86)
+        # Recessed readouts and raised buttons use the same light direction.
+        self.well_top = mix(panel, "#000000", 0.10 if light else 0.55)
+        self.well_base = mix(panel, "#000000", 0.035 if light else 0.17)
+        self.well_edge = mix(panel, "#000000", 0.18 if light else 0.62)
+        self.well_rim = "#ffffff" if light else mix(panel, text, 0.16)
+        self.button_top = mix(panel, "#ffffff" if light else text, 0.75 if light else 0.13)
+        self.button_base = mix(panel, text, 0.08 if light else 0.04)
+        self.button_rim = "#ffffff" if light else mix(panel, text, 0.24)
         self.selected = mix(panel, left, 0.15 if light else 0.23)
         self.selected_edge = mix(panel, left, 0.64 if light else 0.48)
         self.selected_text = mix(left, text, 0.28 if light else 0.38)
@@ -588,7 +612,11 @@ class Theme:
         else:
             tint = mix(self.pad_left, self.pad_right, 0.28)
             self.shell = tuple(mix(c, tint, 0.13) for c in self.shell)
-        self.grips = (("No contact", self.soft), ("Left", left), ("Right", right), ("Both", third))
+
+    @property
+    def grips(self):
+        return ((tr("No contact"), self.soft), (tr("Left"), self.left),
+                (tr("Right"), self.right), (tr("Both"), self.third))
 
 
 THEMES = {
@@ -661,6 +689,7 @@ class Art:
     def __init__(self, painter, theme):
         self.theme = theme
         self.p = painter
+        self.p.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # Fixed axes, numeric signs and telemetry units.
         self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     def style(self, fill, stroke=None, thickness=1):
@@ -692,9 +721,21 @@ class Art:
         self.p.drawLine(QPointF(x, y), QPointF(u, v))
 
     def txt(self, x, y, w, txt, size=14, c=None, align=START, bold=False, mono=False):
-        self.p.setFont(text_font(size, bold, mono))
+        text = str(txt)
+        face = text_font(size, bold, mono)
+        if i18n.language() != "en" and len(text) > 2:
+            width = QFontMetrics(face).horizontalAdvance(text)
+            if width > w:
+                face = text_font(max(10, int(size*w/width)), bold, mono)
+                text = QFontMetrics(face).elidedText(text, Qt.TextElideMode.ElideRight, int(w))
+        self.p.setFont(face)
         self.p.setPen(QColor(c or self.theme.text))
-        self.p.drawText(QRectF(x, y - size, w, size * 2), align, str(txt))
+        self.p.drawText(QRectF(x, y - size, w, size * 2), align | A.AlignAbsolute, text)
+
+    def inset(self, x, y, w, h, radius=10):
+        t = self.theme
+        self.box(x, y+1, w, h, radius, t.well_rim)
+        self.box(x, y, w, h, radius, ramp(x, y, 0, h, t.well_top, t.well_base), t.well_edge)
 
     def icon(self, x, y, live=True):
         size = max(16, round(62 * self.p.transform().m11() * self.p.device().devicePixelRatioF()))
@@ -888,7 +929,10 @@ class Art:
             shoulder = (self.theme.left, self.theme.right)[i] if on((19, 9)[i]) else self.theme.soft
             self.txt(x - 38, 162, 76, ("LB", "RB")[i], 11, shoulder, CENTER, True, True)
             self.line(x, 150, x, 133, self.theme.edge)
-            self.line(x, 133, (225, 575)[i], 75, self.theme.edge)
+            # Route the shoulder guides below the Puck and its USB connector.
+            elbow = (196, 604)[i]
+            self.line(x, 133, elbow, 123, self.theme.edge)
+            self.line(elbow, 123, (225, 575)[i], 75, self.theme.edge)
             for j in range(2):
                 lit = on(((17, 18), (7, 8))[i][j])
                 y = 220 + 34 * j
@@ -987,10 +1031,8 @@ class Art:
 
 
 IDLE = Sample(0, 0, 0, (0,) * 12, 0, (0,) * 6)
-MODES = ("Sticks", "Triggers", "Trackpad pressure", "Gyro", "Signal strength", "Grip contact")
-GYRO = MODES.index("Gyro")
-GRIPS = MODES.index("Grip contact")
-RADIO = MODES.index("Signal strength")
+MODES = (mark("Sticks"), mark("Triggers"), mark("Trackpad pressure"), mark("Gyro"), mark("Signal strength"), mark("Grip contact"))
+GYRO, RADIO, GRIPS = 3, 4, 5
 
 
 @dataclass(slots=True)
@@ -1083,23 +1125,57 @@ class Trace:
                 path.lineTo(t, value)
 
 
-class MenuButton(QPushButton):
+class HeaderButton(QPushButton):
+    """Keep native click, focus and accessibility behavior for the raised controls."""
+    signal_dbm = None
+
     def paintEvent(self, event):
-        super().paintEvent(event)
+        owner = self.parentWidget()
+        theme = owner.theme
         p = QPainter(self)
         try:
-            theme = self.parentWidget().theme
-            scale = self.height() / 34
-            p.translate(self.width() - 150 * scale, 0)
-            p.scale(scale, scale)
+            p.scale(owner.scale, owner.scale)
             d = Art(p, theme)
-            focused = self.isEnabled() and (self.underMouse() or self.hasFocus())
-            ink = theme.text if focused else theme.control_text if self.isEnabled() else theme.soft
-            d.line(115, 6, 115, 28, color(ink, 0.45 if focused else 0.30), 1.2)
-            d.line(127, 15, 132, 20, ink, 2)
-            d.line(132, 20, 137, 15, ink, 2)
+            w, h = self.width()/owner.scale, self.height()/owner.scale
+            source = self is owner.source
+            r = 11 if source else 9
+            if self.isDown():
+                d.inset(1, 1, w-2, h-3, r)
+            else:
+                edge = theme.focus_edge if self.underMouse() or self.hasFocus() else theme.control_edge
+                d.box(0, 2, w, h-2, r, theme.well_edge)
+                d.box(.5, .5, w-1, h-3, r, ramp(0, 0, 0, h, theme.button_top, theme.button_base), edge)
+                d.line(r, 1.5, w-r, 1.5, theme.button_rim)
+            y = (h-2)/2
+            if self is owner.quit_button:
+                d.txt(4, y, w-8, self.text(), 14, theme.control_text, CENTER, True)
+                return
+            rtl = self.isRightToLeft()
+            arrow = 17 if rtl else w-17
+            baseline = y-10 if source else y
+            d.txt(30 if rtl else 13, baseline, w-43, self.text(), 14,
+                  theme.text, END if rtl else START, True)
+            d.line(arrow-4.5, baseline-2, arrow, baseline+2.5, theme.soft, 1.7)
+            d.line(arrow, baseline+2.5, arrow+4.5, baseline-2, theme.soft, 1.7)
+            if source:
+                self.draw_signal(d, w, y+10, rtl)
         finally:
             p.end()
+
+    def draw_signal(self, d, width, y, rtl):
+        if self.signal_dbm is None:
+            wired = self.text() == "USB-C"
+            d.txt(13, y, width-26, "USB" if wired else tr("No signal"), 13,
+                  d.theme.soft, END if rtl else START)
+            return
+        # The bars are a visual scale, the number is the Puck's raw reading.
+        for i, threshold in enumerate((-90, -75, -60, -45)):
+            height = 5 + 4*i
+            x = 14 + 5.5*i
+            d.box(width-x-3 if rtl else x, y+8-height, 3.2, height, 1.4,
+                  d.theme.left if self.signal_dbm >= threshold else d.theme.control_edge)
+        dbm = f"{self.signal_dbm} dBm".replace("-", "−")
+        d.txt(13 if rtl else 43, y, width-56, dbm, 13, d.theme.left, END if rtl else START, False, True)
 
 
 class ThemeMenu(QMenu):
@@ -1120,6 +1196,8 @@ class ThemeMenu(QMenu):
         try:
             d = Art(p, self.parentWidget().theme)
             for action in self.actions():
+                if action.text() not in THEMES:
+                    continue
                 theme = THEMES[action.text()]
                 rect = self.actionGeometry(action)
                 x = rect.right() - 79
@@ -1144,6 +1222,86 @@ def tray_symbol(ink, paths):
     return QIcon(image)
 
 
+def model_asset(filename):
+    entry = Path(__file__).resolve()
+    folder = entry.parent if entry.name != "triton-monitor" else entry.parent.parent / "share/triton-monitor"
+    return folder / "model" / filename
+
+
+@lru_cache(maxsize=6)
+def puck_cable(accent, width):
+    """Tint only the yarn pass and downsample the weave before drawing it."""
+    cable = QPixmap(str(model_asset("puck-cable.png")))
+    if cable.isNull():
+        return cable
+    yarn = QPixmap(str(model_asset("puck-braid.png")))
+    if not yarn.isNull():
+        p = QPainter(yarn)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        p.fillRect(yarn.rect(), QColor(accent))
+        p.end()
+        p = QPainter(cable)
+        p.drawPixmap(0, 0, yarn)
+        p.end()
+    return cable.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+
+
+class PuckBadge(QWidget):
+    """A fixed view of the USB receiver, independent of controller pose and power."""
+    # The cable and Puck use the same orthographic projection. The cord exits
+    # at the right edge of the panel, with the connector behind the Puck.
+    WIDTH, HEIGHT = 134, 94
+
+    def __init__(self, parent, standalone=False):
+        super().__init__(parent)
+        self.art = QPixmap(str(model_asset("puck.png")))
+        self.connected = self.theme = None
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setStyleSheet("background: transparent;")
+        if standalone:
+            parent.installEventFilter(self)
+
+    def eventFilter(self, parent, event):
+        if event.type() == QEvent.Type.Resize:
+            w = min(self.WIDTH, max(70, parent.width() // 5))
+            self.setGeometry(parent.width() - w, 0, w, round(w * self.HEIGHT / self.WIDTH))
+        return False
+
+    def sync(self, connected, theme):
+        if self.connected != connected or self.theme is not theme:
+            self.connected, self.theme = connected, theme
+            self.setAccessibleName("Puck · USB" if connected else tr("Connect a Steam Controller Puck"))
+            self.update()
+
+    def paintEvent(self, event):
+        if self.theme is None:
+            return
+        p = QPainter(self)
+        p.scale(self.width()/self.WIDTH, self.height()/self.HEIGHT)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        d = Art(p, self.theme)
+        if self.connected and not self.art.isNull():
+            cable = puck_cable(self.theme.pad_left, round(self.width() * self.devicePixelRatioF()))
+            if not cable.isNull():
+                p.drawPixmap(QRectF(0, 0, self.WIDTH, self.HEIGHT), cable, QRectF(cable.rect()))
+        p.translate(0, 32)
+        p.setOpacity(1.0 if self.connected else .55)
+        if not self.art.isNull():
+            p.drawPixmap(QRectF(0, 0, 96, 62), self.art, QRectF(self.art.rect()))
+        else:
+            d.box(6, 12, 82, 39, 12, self.theme.control, self.theme.soft, 1.5)
+            for x in (37, 47, 57):
+                d.dot(x, 28, 2.4, "#efc260")
+        p.setOpacity(1)
+        if self.connected:
+            d.dot(96, 46, 5.5, self.theme.green, self.theme.panel, 2)
+        else:
+            red = "#b92536" if self.theme.light else "#ff6571"
+            d.dot(96, 46, 10, self.theme.panel, red, 2.8)
+            d.line(89, 53, 103, 39, red, 2.8)
+        p.end()
+
+
 class Monitor(QWidget):
     def __init__(self):
         super().__init__()
@@ -1157,7 +1315,7 @@ class Monitor(QWidget):
         self.restore_model = False
         self.rx = Receiver(self)
         self.current = None
-        self.held = self.frozen_radio = self.pinned = None
+        self.pinned = None
         self.cursor_time = None
         self.builds = (None, None)
         self.setMouseTracking(True)
@@ -1172,52 +1330,46 @@ class Monitor(QWidget):
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         buttons = ((RADIO, 134), (0, 74), (1, 88), (2, 158), (GRIPS, 120), (3, 64))
-        tips = {
-            RADIO: "Wireless signal received by the puck over the last minute. Closer to 0 dBm is stronger. (R or 5)",
-            GYRO: "Request live gyro and accelerometer data while this chart is visible (4)",
-            2: "Raw pressure on the left and right trackpads (3)",
-            GRIPS: "Grip contact over eight seconds (G or 6)\n0 No contact   1 Left   2 Right   3 Both",
-        }
         x = 1152 - sum(w for _, w in buttons) - 6 * (len(buttons) - 1)
         for i, w in buttons:
-            b = self.button(MODES[i], x, 615, w)
+            b = self.button("", x, 615, w)
             self.group.addButton(b, i)
             b.setCheckable(True)
             b.setChecked(i == RADIO)
-            b.setToolTip(tips.get(i, f"{MODES[i]} ({i + 1})"))
             x += w + 6
         self.group.idClicked.connect(self.choose)
-        self.themes = self.button("Themes", 1061, 22, 115, MenuButton)
-        self.themes.setToolTip("Preview and choose a color theme (T)")
+        self.themes = self.button("", 882, 19, 100, HeaderButton, 42)
         self.themes.clicked.connect(self.theme_menu)
         QShortcut("T", self, activated=self.themes.click)
-        self.source = self.button("Waiting", 562, 22, 150, MenuButton)
-        self.source.setToolTip("Choose a controller or open Automation (A)")
+        self.language_button = self.button("", 992, 19, 114, HeaderButton, 42)
+        self.language_button.clicked.connect(self.language_menu)
+        QShortcut("L", self, activated=self.language_button.click)
+        self.quit_button = self.button("", 1116, 19, 60, HeaderButton, 42)
+        self.quit_button.clicked.connect(self.quit_triton)
+        self.source = self.button("", 177, 13, 132, HeaderButton, 54)
         self.source.clicked.connect(self.source_menu)
-        QShortcut(Qt.Key.Key_Space, self, activated=self.pause)
         QShortcut("G", self, activated=lambda: self.group.button(GRIPS).click())
         QShortcut("R", self, activated=lambda: self.group.button(RADIO).click())
         for i in range(len(MODES)):
             QShortcut(str(i + 1), self, activated=lambda n=i: self.group.button(n).click())
-        self.about = self.button("", 19, 22, 138)
+        self.about = self.button("", 18, 18, 144, QPushButton, 42)
         self.about.setObjectName("about")
-        self.about.setAccessibleName("About Triton")
-        self.about.setToolTip("About Triton (F1)")
         self.about.clicked.connect(self.show_about)
         QShortcut("F1", self, activated=self.about.click)
         self.model = self.popout = self.motion_channel = None
+        self.puck = PuckBadge(self)
+        self.popout_puck = None
         QApplication.instance().applicationStateChanged.connect(self.focus_changed)
-        self.view3d = self.button("3D view", 228, 538, 102)
+        self.view3d = self.button("", 228, 538, 102)
         self.view3d.setCheckable(True)
-        self.view3d.setToolTip("Toggle 3D view (V)")
         self.view3d.toggled.connect(self.toggle_model)
-        self.center = self.button("Recenter", 340, 538, 110)
+        self.center = self.button("", 340, 538, 110)
         self.center.setEnabled(False)
         self.center.clicked.connect(self.recenter)
-        self.rules = self.button("Automation", 460, 538, 132)
-        self.rules.setToolTip("Edit automation rules (A)")
+        self.rules = self.button("", 460, 538, 132)
         QShortcut("V", self, activated=self.view3d.click)
         QShortcut("C", self, activated=self.recenter)
+        self.translate_controls()
         self.set_icon()
         self.automations = Automations(self, smoke_test="--smoke-test" in sys.argv)
         QShortcut("A", self, activated=self.automations.open)
@@ -1231,23 +1383,52 @@ class Monitor(QWidget):
         self.frame.start(16)
         self.refresh()
 
+    def translate_controls(self):
+        tips = {
+            RADIO: tr("Wireless signal received by the puck over the last minute. Closer to 0 dBm is stronger. (R or 5)"),
+            GYRO: tr("Request live gyro and accelerometer data while this chart is visible (4)"),
+            2: tr("Raw pressure on the left and right trackpads (3)"),
+            GRIPS: tr("Grip contact over eight seconds (G or 6)\n0 No contact   1 Left   2 Right   3 Both"),
+        }
+        for i, key in enumerate(MODES):
+            button = self.group.button(i)
+            button.setText(tr(key))
+            button.setToolTip(tips.get(i, f"{tr(key)} ({i + 1})"))
+        self.themes.setText(tr("Themes"))
+        self.quit_button.setText(tr("Quit"))
+        self.source.setText(tr("Waiting"))
+        self.view3d.setText(tr("3D view"))
+        self.center.setText(tr("Recenter"))
+        self.rules.setText(tr("Automation"))
+        self.language_button.setText("Language" if i18n.language() in i18n.STYLES else tr("Language"))
+        self.themes.setToolTip(tr("Preview and choose a color theme (T)"))
+        self.language_button.setToolTip(f"Language · {i18n.LANGUAGES[i18n.language()]} (L)")
+        self.quit_button.setToolTip(tr("Stop monitoring and background automation (Ctrl+Q)"))
+        self.source.setToolTip(tr("Choose a controller or open Automation (A)"))
+        self.about.setAccessibleName(tr("About Triton"))
+        self.about.setToolTip(tr("About Triton (F1)"))
+        self.view3d.setToolTip(tr("Toggle 3D view (V)"))
+        self.rules.setToolTip(tr("Edit automation rules (A)"))
+        if not self.view3d.isEnabled():
+            self.view3d.setToolTip(tr("3D unavailable. Check the model folder and OpenGL 3.3 support."))
+
     def setup_tray(self):
         tray = self.automations.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray_menu = menu = QMenu(self)
         menu.setObjectName("tray")
-        self.tray_status = menu.addAction("Waiting for controller")
+        self.tray_status = menu.addAction(tr("Waiting for controller"))
         self.tray_status.setEnabled(False)
         menu.addSeparator()
-        self.tray_open = menu.addAction("Open Triton", self.automations.show_window)
-        self.tray_visibility = menu.addAction("Hide Triton", self.hide)
-        self.tray_model = menu.addAction("Pop out 3D controller", self.open_popout)
+        self.tray_open = menu.addAction(tr("Open Triton"), self.automations.show_window)
+        self.tray_visibility = menu.addAction(tr("Hide Triton"), self.hide)
+        self.tray_model = menu.addAction(tr("Pop out 3D controller"), self.open_popout)
         menu.addSeparator()
-        self.tray_rules = menu.addAction("Automation…", self.automations.open)
+        self.tray_rules = menu.addAction(tr("Automation…"), self.automations.open)
         if WINDOWS:
-            self.tray_permissions = menu.addAction("Automation permissions…", self.automations.permissions)
-        self.login_action = menu.addAction("Start at sign-in", self.change_login)
+            self.tray_permissions = menu.addAction(tr("Automation permissions…"), self.automations.permissions)
+        self.login_action = menu.addAction(tr("Start at sign-in"), self.change_login)
         menu.addSeparator()
-        self.quit_action = menu.addAction("Quit Triton", self.quit_triton)
+        self.quit_action = menu.addAction(tr("Quit Triton"), self.quit_triton)
         self.tray_icons()
         self.update_tray_menu()
         menu.aboutToShow.connect(self.update_tray_menu)
@@ -1285,8 +1466,8 @@ class Monitor(QWidget):
             enabled = login()
         except (OSError, subprocess.SubprocessError, ValueError):
             enabled = None
-        state = {True: "On", False: "Off", None: "Unavailable"}[enabled]
-        self.login_action.setText(f"Start at sign-in    ·    {state}")
+        state = {True: tr("On"), False: tr("Off"), None: tr("Unavailable")}[enabled]
+        self.login_action.setText(tr("Start at sign-in") + "    ·    " + state)
         self.login_action.setEnabled(enabled is not None)
         if getattr(self, "_login_icon", None) == (enabled, self.theme):
             return
@@ -1297,11 +1478,11 @@ class Monitor(QWidget):
     def change_login(self):
         try:
             enabled = login(not login())
-            message = ("Triton will open next time you sign in." if enabled else
-                       "Triton will stay closed at next sign-in. This session keeps running.")
-            self.automations.tray.showMessage("Triton startup", message, QSystemTrayIcon.MessageIcon.Information, 3000)
+            message = (tr("Triton will open next time you sign in.") if enabled else
+                       tr("Triton will stay closed at next sign-in. This session keeps running."))
+            self.automations.tray.showMessage(tr("Triton startup"), message, QSystemTrayIcon.MessageIcon.Information, 3000)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            QMessageBox.warning(self, "Triton startup", str(exc))
+            QMessageBox.warning(self, tr("Triton startup"), str(exc))
         self.sync_login()
 
     def has_tray(self):
@@ -1320,7 +1501,7 @@ class Monitor(QWidget):
     def update_tray_menu(self):
         self.sync_login()
         self.tray_visibility.setVisible(self.isVisible() and not self.isMinimized())
-        self.tray_model.setText("Close 3D controller" if self.popout_active() else "Pop out 3D controller")
+        self.tray_model.setText(tr("Close 3D controller") if self.popout_active() else tr("Pop out 3D controller"))
         self.tray_model.setEnabled(self.view3d.isEnabled())
 
     def tray_click(self, reason):
@@ -1348,8 +1529,9 @@ class Monitor(QWidget):
             self.popout = self.new_model(None)
             if self.popout is None:
                 return
-            self.popout.setWindowTitle("Triton  •  3D controller")
+            self.popout.setWindowTitle(tr("Triton  •  3D controller"))
             self.popout.setWindowIcon(self.windowIcon())
+            self.popout_puck = PuckBadge(self.popout, standalone=True)
             self.popout.resize(680, 400)
             self.popout.setMinimumSize(290, 190)
             self.popout.visibility_changed.connect(self.popout_changed)
@@ -1369,7 +1551,7 @@ class Monitor(QWidget):
     def focus_changed(self, state):
         # Keep tracking on a second display. Only rebase on return from
         # another application, not when moving between Triton controls.
-        if state != Qt.ApplicationState.ApplicationActive or self.held:
+        if state != Qt.ApplicationState.ApplicationActive:
             return
         if self.model and self.view3d.isChecked() and self.isVisible():
             self.model.reset(keep_zoom=True)
@@ -1386,20 +1568,18 @@ class Monitor(QWidget):
     def model_failed(self, error):
         self.view3d.setChecked(False)
         self.view3d.setEnabled(False)
-        self.view3d.setToolTip("3D unavailable. Check the model folder and OpenGL 3.3 support.")
+        self.view3d.setToolTip(tr("3D unavailable. Check the model folder and OpenGL 3.3 support."))
         if self.popout:
             self.popout.close()
         if self.automations.tray:
             self.update_tray_menu()
-            self.automations.tray.showMessage("3D unavailable", self.view3d.toolTip())
+            self.automations.tray.showMessage(tr("3D unavailable"), self.view3d.toolTip())
         print("3D view unavailable:", error, file=sys.stderr)
 
     def new_model(self, parent):
-        path = Path(__file__).resolve()
-        folder = path.parent if path.name != "triton-monitor" else path.parent.parent / "share/triton-monitor"
-        asset = folder / "model/controller.glb"
+        asset = model_asset("controller.glb")
         if not asset.is_file() or QApplication.platformName() in ("offscreen", "minimal"):
-            self.model_failed("Missing artwork or graphics context")
+            self.model_failed(tr("Missing artwork or graphics context"))
             return None
         try:
             from controller_view import ControllerView
@@ -1408,8 +1588,10 @@ class Monitor(QWidget):
             other = self.popout or self.model
             if other:
                 model.orient = other.orient
+            # Showing a QOpenGLWidget can immediately paint, before the next refresh.
+            model.sync(self.view[1], self.view[2], self.theme)
             model.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
-            model.addAction("Recenter", model.reset)
+            model.recenter_action = model.addAction(tr("Recenter"), model.reset)
             return model
         except (ImportError, RuntimeError, OSError) as error:
             self.model_failed(str(error))
@@ -1421,6 +1603,7 @@ class Monitor(QWidget):
             if self.model is None:
                 return
             self.place_model()
+            self.puck.raise_()
         self.settings.setValue("model", enabled)
         self.center.setEnabled(enabled)
         if self.model:
@@ -1434,9 +1617,12 @@ class Monitor(QWidget):
 
     def check_model(self):
         if any(view and view.isVisible() and not view.isValid() for view in (self.model, self.popout)):
-            self.model_failed("OpenGL initialization failed")
+            self.model_failed(tr("OpenGL initialization failed"))
 
     def place_model(self):
+        self.puck.setGeometry(round(self.ox + (794 - self.puck.WIDTH)*self.scale),
+                              round(self.oy + 108*self.scale),
+                              round(self.puck.WIDTH*self.scale), round(self.puck.HEIGHT*self.scale))
         if self.model:
             self.model.setGeometry(round(self.ox + 32*self.scale), round(self.oy + 121*self.scale),
                                    round(754*self.scale), round(404*self.scale))
@@ -1444,7 +1630,7 @@ class Monitor(QWidget):
     def show_about(self):
         dialog = QDialog(self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowTitle("About Triton")
+        dialog.setWindowTitle(tr("About Triton"))
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(26, 22, 26, 22)
         layout.setSpacing(10)
@@ -1460,18 +1646,18 @@ class Monitor(QWidget):
             layout.addWidget(widget)
 
         label(f"Triton  {VERSION}", 23, theme.text, True)
-        label("Steam Controller monitor  •  GPL-3.0-only", 14, theme.left, True)
+        label(tr("Steam Controller monitor  •  GPL-3.0-only"), 14, theme.left, True)
         layout.addSpacing(4)
-        label("3D artwork", 15, theme.text, True)
-        label("Adapted from Valve Corporation’s 2026 controller CAD. CC BY-NC-SA 4.0. "
-              "Noncommercial use only. See model/README.md for credits and changes.", 14, theme.soft)
-        label("Trademarks and affiliation", 15, theme.text, True)
-        label(AFFILIATION, 14, theme.soft)
-        label(TRADEMARKS, 14, theme.soft)
+        label(tr("3D artwork"), 15, theme.text, True)
+        label(tr("Adapted from Valve Corporation’s 2026 controller CAD. CC BY-NC-SA 4.0. "
+              "Noncommercial use only. See model/README.md for credits and changes."), 14, theme.soft)
+        label(tr("Trademarks and affiliation"), 15, theme.text, True)
+        label(tr(AFFILIATION), 14, theme.soft)
+        label(tr(TRADEMARKS), 14, theme.soft)
         layout.addSpacing(4)
-        label("Hardware disclaimer", 15, theme.text, True)
-        label(HARDWARE_NOTICE, 14, theme.soft)
-        close = QPushButton("Close")
+        label(tr("Hardware disclaimer"), 15, theme.text, True)
+        label(tr(HARDWARE_NOTICE), 14, theme.soft)
+        close = QPushButton(tr("Close"))
         close.setFixedSize(94, 34)
         close.setDefault(True)
         close.clicked.connect(dialog.accept)
@@ -1491,10 +1677,10 @@ class Monitor(QWidget):
         if self.popout:
             self.popout.setWindowIcon(icon)
 
-    def button(self, name, x, y, w, widget=QPushButton):
+    def button(self, name, x, y, w, widget=QPushButton, h=34):
         b = widget(name, self)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.targets.append((b, x, y, w))
+        self.targets.append((b, x, y, w, h))
         return b
 
     def resizeEvent(self, event):
@@ -1502,12 +1688,12 @@ class Monitor(QWidget):
         self.scale = min(self.width() / 1200, self.height() / 800)
         self.ox = (self.width() - 1200 * self.scale) / 2
         self.oy = (self.height() - 800 * self.scale) / 2
-        for b, x, y, w in self.targets:
+        for b, x, y, w, h in self.targets:
             b.setGeometry(
                 round(self.ox + x * self.scale),
                 round(self.oy + y * self.scale),
                 round(w * self.scale),
-                round(34 * self.scale),
+                round(h * self.scale),
             )
         self.place_model()
         self.style_controls()
@@ -1530,19 +1716,82 @@ class Monitor(QWidget):
                 font:600 {max(10, round(14 * self.scale))}px '{SANS}'; border-radius:{round(8 * self.scale)}px;}}
             QPushButton#about {{background:transparent; border:1px solid transparent;}}
             QPushButton#about:hover, QPushButton#about:focus {{border-color:{self.theme.focus_edge};}}
-            MenuButton {{padding-right:{round(35 * self.scale)}px;}}
             QPushButton:hover, QPushButton:focus {{border-color:{self.theme.focus_edge}; color:{self.theme.text};}}
             QPushButton:checked {{background:{self.theme.selected}; color:{self.theme.selected_text}; border-color:{self.theme.selected_edge};}}
             QPushButton:disabled {{background:{self.theme.panel}; color:{self.theme.soft}; border-color:{self.theme.edge};}}
         """)
 
+        for button, *_ in self.targets:
+            if not isinstance(button, HeaderButton):
+                self.fit_button(button)
+
+    def fit_button(self, button):
+        size = max(10, round(14 * self.scale))
+        available = button.width() - 4
+        face = QFont(button.font())
+        face.setPixelSize(size)
+        while size > 9 and QFontMetrics(face).horizontalAdvance(button.text()) > available:
+            size -= 1
+            face.setPixelSize(size)
+        button.setStyleSheet(f"font-size: {size}px;")
+
     def apply_theme(self, theme):
         if self.theme is theme:
             return
         self.theme = theme
+        self.sync_pucks()
         self.grid = self.face_key = self.face = None
         self.style_controls()
         self.set_icon()
+        self.update()
+
+    def language_menu(self):
+        menu = QMenu(self)
+        menu.setObjectName("languages")
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        selected = i18n.language()
+        for code, name in i18n.LANGUAGES.items():
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(code == selected)
+            action.triggered.connect(lambda checked, locale=code: self.change_language(locale))
+        button = self.language_button
+        menu.popup(button.mapToGlobal(QPoint(button.width() - menu.sizeHint().width(), button.height() + 5)))
+
+    def change_language(self, locale):
+        if locale not in i18n.LANGUAGES:
+            return
+        self.settings.setValue("language", locale)
+        self.settings.sync()
+        if locale == i18n.language():
+            return
+        i18n.set_language(locale)
+        QApplication.setLayoutDirection(Qt.LayoutDirection.RightToLeft if locale == "fa"
+                                        else Qt.LayoutDirection.LeftToRight)
+        self.translate_controls()
+        for badge in (self.puck, self.popout_puck):
+            if badge:
+                badge.connected = None
+        if self.automations.tray:
+            self.tray_open.setText(tr("Open Triton"))
+            self.tray_visibility.setText(tr("Hide Triton"))
+            self.tray_rules.setText(tr("Automation…"))
+            self.quit_action.setText(tr("Quit Triton"))
+            if WINDOWS:
+                self.tray_permissions.setText(tr("Automation permissions…"))
+            self.update_tray_menu()
+        if self.popout:
+            self.popout.setWindowTitle(tr("Triton  •  3D controller"))
+        for view in (self.model, self.popout):
+            if view:
+                view.retranslate()
+                view.recenter_action.setText(tr("Recenter"))
+        if self.automations.editor:
+            self.automations.editor.retranslate()
+        if hasattr(self, "scale"):
+            self.style_controls()
+        self.face_key = None
+        self.refresh()
         self.update()
 
     def theme_menu(self):
@@ -1552,6 +1801,8 @@ class Monitor(QWidget):
 
         def choose(action):
             nonlocal selected
+            if action.text() not in THEMES:
+                return
             selected = True
             self.apply_theme(THEMES[action.text()])
             self.settings.setValue("theme", self.theme.name)
@@ -1562,7 +1813,7 @@ class Monitor(QWidget):
                 self.apply_theme(original)
 
         # Qt hides a popup just before emitting triggered.
-        menu.hovered.connect(lambda action: self.apply_theme(THEMES[action.text()]))
+        menu.hovered.connect(lambda action: self.apply_theme(THEMES.get(action.text(), original)))
         menu.triggered.connect(choose)
         menu.aboutToHide.connect(lambda: QTimer.singleShot(0, cancel_preview))
         pos = QPoint(self.themes.width() - menu.sizeHint().width(), self.themes.height() + 5)
@@ -1580,7 +1831,7 @@ class Monitor(QWidget):
         dashboard = self.isVisible() and not self.isMinimized()
         model = self.popout if self.popout_active() else (
             self.model if dashboard and self.view3d.isChecked() else None)
-        if self.held or not (model or (dashboard and self.mode == GYRO)):
+        if not (model or (dashboard and self.mode == GYRO)):
             ch = None
         if self.motion_channel is not ch:
             if self.motion_channel:
@@ -1597,11 +1848,9 @@ class Monitor(QWidget):
                     target.reset()
 
     def capture(self, ch):
-        if not self.isVisible() or self.isMinimized() or self.held:
+        if not self.isVisible() or self.isMinimized():
             ch = None
         if ch is self.recording and (ch is None or self.trace.mode == self.mode):
-            if ch is None and not self.held:
-                self.trace = None
             return
         if self.recording:
             self.recording.trace = None
@@ -1609,7 +1858,7 @@ class Monitor(QWidget):
         self.recording = ch
         if ch:
             self.trace = ch.trace = Trace(self.mode)
-        elif not self.held:
+        else:
             self.trace = None
 
     def hideEvent(self, event):
@@ -1630,13 +1879,11 @@ class Monitor(QWidget):
         self.refresh()
 
     def source_menu(self):
-        if self.held:
-            return
         menu = QMenu(self)
-        choices = [("Auto select", None)]
+        choices = [(tr("Auto select"), None)]
         now = monotonic()
         for ch in self.rx.inputs():
-            state = "active" if ch.sample and now - ch.sample.time < 0.85 else "idle"
+            state = tr("active") if ch.sample and now - ch.sample.time < 0.85 else tr("idle")
             choices.append((f"{ch.label}     USB {ch.port}     {state}", ch))
         for title, ch in choices:
             action = menu.addAction(title)
@@ -1645,9 +1892,9 @@ class Monitor(QWidget):
             action.triggered.connect(lambda _, channel=ch: self.select_input(channel))
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.addSeparator()
-        menu.addAction("Automation…    A", self.automations.open)
+        menu.addAction(tr("Automation…") + "    A", self.automations.open)
         if WINDOWS:
-            self.tray_permissions = menu.addAction("Automation permissions…", self.automations.permissions)
+            menu.addAction(tr("Automation permissions…"), self.automations.permissions)
         menu.popup(self.source.mapToGlobal(self.source.rect().bottomLeft()))
 
     def select_input(self, ch):
@@ -1703,23 +1950,6 @@ class Monitor(QWidget):
             len(choices),
         )
 
-    def pause(self):
-        if self.held:
-            self.held = None
-            self.frozen_radio = None
-        elif self.view[-1]:
-            vals = list(self.snapshot())
-            vals[4] = list(vals[4])
-            self.held = tuple(vals)
-            self.frozen_radio = self.rx.radio(self.current, vals[0])
-            self.capture(None)
-            self.track_motion(None)
-        if self.automations.engine:
-            self.automations.cancel_pending()
-            self.automations.engine.sessions.clear()
-        self.refresh()
-        self.update()
-
     def event(self, event):
         if event.type() == QEvent.Type.ToolTip and hasattr(self, "scale"):
             x = (event.pos().x() - self.ox) / self.scale
@@ -1727,9 +1957,10 @@ class Monitor(QWidget):
             if 86 <= y <= 112 and (236 <= x <= 472 or 540 <= x <= 768):
                 build = self.builds[0 if x <= 472 else 1]
                 text = (
-                    strftime("Firmware built %d %b %Y at %H:%M:%S UTC", gmtime(build))
+                    tr("Firmware built {date} at {time} UTC", date=strftime("%Y-%m-%d", gmtime(build)),
+                       time=strftime("%H:%M:%S", gmtime(build)))
                     if build
-                    else "Firmware build unavailable"
+                    else tr("Firmware build unavailable")
                 )
                 QToolTip.showText(event.globalPos(), text, self)
                 return True
@@ -1768,32 +1999,38 @@ class Monitor(QWidget):
             )
         self.automations.step(now, readings)
 
+    def sync_pucks(self):
+        self.puck.sync(self.rx.puck_present, self.theme)
+        if self.popout_puck:
+            self.popout_puck.sync(self.rx.puck_present, self.theme)
+
     def refresh(self):
-        if self.held and self.view is self.held:
-            return
-        self.view = self.held or self.snapshot()
+        self.view = self.snapshot()
+        self.sync_pucks()
         n = self.view[-1]
-        self.source.setEnabled(not self.held)
-        if self.automations.engine and not self.held:
+        if self.automations.engine:
             self.run_automations(self.view[0])
-        title = self.view[-2] or "Auto select"
+        title = self.view[-2] or tr("Auto select")
         if self.source.text() != title:
             self.source.setText(title)
+
         # Check at 60 Hz but avoid repainting a stationary device at that rate.
         now, s, keys, _, _, _, _, motion, *_ = self.view
+        signal = self.current.signal if n and self.current else None
+        dbm = signal[1] if signal and now - signal[0] < 3 else None
+        if self.source.signal_dbm != dbm:
+            self.source.signal_dbm = dbm
+            self.source.update()
         if self.automations.tray:
             power = self.view[3]
-            status = "Docked" if self.is_docked else "Undocked"
+            status = tr("Docked") if self.is_docked else tr("Undocked")
             if not n:
-                status = "Waiting for controller"
+                status = tr("Waiting for controller")
             elif power:
                 status += f"   ·   {power[1]}%"
-            if self.current and self.current.signal and now - self.current.signal[0] < 3:
-                status += f"   ·   {self.current.signal[1]} dBm"
-            if self.held:
-                status += "   ·   Paused"
-            else:
-                status += "   ·   Rules " + self.automations.mode
+            if dbm is not None:
+                status += f"   ·   {dbm} dBm"
+            status += "   ·   " + tr("Rules {mode}", mode=tr(self.automations.mode))
             if self.tray_status.text() != status or not self.automations.tray.toolTip():
                 self.tray_status.setText(status)
                 self.automations.tray.setToolTip("Triton   ·   " + status)
@@ -1801,7 +2038,7 @@ class Monitor(QWidget):
             self.model.sync(s, keys, self.theme)
         if self.popout_active():
             self.popout.sync(s, keys, self.theme)
-        state = (self.current, keys, bool(self.held), motion, self.is_docked)
+        state = (self.current, keys, motion, self.is_docked)
         a = s.analog
         if (
             state != self.previous
@@ -1816,17 +2053,12 @@ class Monitor(QWidget):
         if (
             self.isVisible()
             and not self.isMinimized()
-            and (
-                changed
-                or (
-                    not self.held and (now - self.last_draw >= (0.021 if now < self.fast_until else 0.2))
-                )
-            )
+            and (changed or now - self.last_draw >= (0.021 if now < self.fast_until else 0.2))
         ):
             self.update()
             self.last_draw = now
         visible = (self.isVisible() and not self.isMinimized()) or self.popout_active()
-        target = 160 if self.held or not n or not visible else 16 if now < self.fast_until else 40
+        target = 160 if not n or not visible else 16 if now < self.fast_until else 40
         if self.frame.interval() != target:
             self.frame.setInterval(target)
 
@@ -1874,93 +2106,54 @@ class Monitor(QWidget):
         finally:
             p.end()
 
+    def header(self, d, power, rate, gaps, online, wired):
+        t = self.theme
+        d.icon(38, 39)
+        d.txt(71, 39, 70, "Triton", 23, t.text, START, True)
+        d.dot(150, 39, 7, None, t.soft, 1.2)
+        d.txt(143, 39, 14, "i", 11, t.soft, CENTER, True)
+        if online:
+            speed = tr("{rate} input reports/s", rate=f"{rate:.0f}" if rate else "—")
+            breaks = tr("1 gap in reports") if gaps == 1 else tr("{count} gaps in reports", count=f"{gaps:,}")
+            d.txt(314, 29, 158, speed, 14, t.text, CENTER, True)
+            d.txt(314, 49, 158, breaks, 13, t.right if gaps else t.soft, CENTER)
+        else:
+            d.txt(314, 39, 158, tr("Waiting for input"), 14, t.soft, CENTER)
+
+        d.inset(477, 12, 393, 54, 12)
+        pct = power[1] if power else None
+        battery = (t.green if pct > 15 else t.right) if power else t.dim
+        d.box(495, 32, 25, 14, 3, None, battery, 1.55)
+        d.line(523, 37, 523, 41, battery, 1.9)
+        if power:
+            d.box(497.6, 34.6, 19.8 * pct/100, 8.8, 1.3, battery)
+        d.txt(534, 29, 66, f"{pct}%" if power else "—", 15, t.text, START, True, True)
+        state = tr("Battery")
+        if power:
+            state = (tr("Charging") if power[0] == 2 else tr("Full") if power[0] == 4
+                     else f"{power[2] / 1000:.2f} V")
+        d.txt(534, 49, 66, state, 13, t.soft)
+        d.txt(606, 29, 132, tr("USB input") if wired else tr("Dock input"), 13, t.soft)
+        supply = f"{power[3]/1000:.2f} V  ≈{power[4]} mA" if power else "—"
+        d.txt(606, 49, 132, supply, 13, t.text, START, False, True)
+        if not online:
+            d.txt(747, 39, 107, tr("Dock unknown"), 13, t.dim, CENTER)
+        elif self.is_docked:
+            fill, ink = t.docked_fill, t.docked_ink
+            d.box(747.5, 23.5, 106, 31, 8, fill, t.docked_edge)
+            d.dot(768, 39, 7.25, ink)
+            d.line(765, 39, 767, 41, fill, 2)
+            d.line(767, 41, 772, 36, fill, 2)
+            d.txt(779, 39, 69, tr("Docked"), 14, ink, CENTER, True)
+        else:
+            d.box(747.5, 23.5, 106, 31, 8, t.undocked_fill, t.green)
+            d.txt(747, 39, 107, tr("Undocked"), 14, "#101d19", CENTER, True)
+
     def render_view(self, d):
         p = d.p
         now, s, bits, power, trail, rate, gaps, moving, label, n = self.view
-        d.icon(28, 39)
-        d.txt(61, 38, 74, "Triton", 24, self.theme.text, START, True)
-        d.dot(145, 39, 7, None, self.theme.soft, 1.2)
-        d.txt(138, 39, 14, "i", 11, self.theme.soft, CENTER, True)
-        radio = self.frozen_radio or self.rx.radio(self.current, now)
-        d.line(162, 26, 162, 52)
-        if self.is_docked:
-            dock, fill, edge, ink = (
-                "Docked",
-                self.theme.selected,
-                self.theme.selected_edge,
-                self.theme.selected_text,
-            )
-        else:
-            dock, fill, edge, ink = (
-                "Undocked",
-                self.theme.control,
-                self.theme.control_edge,
-                self.theme.control_text,
-            )
-        d.box(175.5, 22.5, 113, 33, 8, fill, edge)
-        d.txt(175, 39, 114, dock, 14, ink, CENTER, True)
-        if power:
-            d.txt(
-                300,
-                39,
-                143,
-                f"{power[3] / 1000:.2f} V  ≈{power[4]} mA",
-                13,
-                self.theme.soft,
-                START,
-                False,
-                True,
-            )
-        elif radio.port:
-            d.txt(300, 39, 143, f"USB {radio.port}", 13, self.theme.soft)
-        status, ink = (
-            ("PAUSED", self.theme.right)
-            if self.held
-            else ("LIVE", self.theme.green)
-            if n
-            else ("WAITING", self.theme.dim)
-        )
-        d.dot(455, 39, 8, color(ink, 0.09))
-        d.dot(455, 39, 4, ink)
-        d.txt(469, 39, 90, status, 13, ink, START, True, True)
-        d.txt(
-            719, 30, 121, f"{rate:.0f} Hz" if rate else "— Hz", 15, self.theme.text, CENTER, True, True
-        )
-        d.txt(
-            719,
-            49,
-            121,
-            ("1 gap" if gaps == 1 else f"{gaps:,} gaps") if n else "No input",
-            12,
-            self.theme.right if gaps else self.theme.soft,
-            CENTER,
-            False,
-            True,
-        )
-        d.line(844, 26, 844, 52)
-        pct = power[1] if power else None
-        battery = (
-            self.theme.green
-            if pct is not None and pct > 15
-            else self.theme.right
-            if power
-            else self.theme.dim
-        )
-        d.box(869, 32, 26, 14, 3, None, battery, 1.5)
-        d.line(898, 37, 898, 41, battery, 2)
-        if power:
-            d.box(871.5, 34.5, 21 * pct / 100, 9, 1.5, battery)
-        d.txt(909, 39, 60, f"{pct}%" if power else "—", 15, self.theme.text, START, True, True)
-        d.txt(
-            962,
-            39,
-            93,
-            ("Charging" if power[0] == 2 else "Full" if power[0] == 4 else f"{power[2] / 1000:.2f} V")
-            if power
-            else "",
-            13,
-            self.theme.soft,
-        )
+        radio = self.rx.radio(self.current, now)
+        self.header(d, power, rate, gaps, n, radio.wired)
         ratio = self.scale * self.devicePixelRatioF()
         if self.grid is None or self.grid.devicePixelRatioF() != ratio:
             self.grid = QPixmap(round(774 * ratio), round(508 * ratio))
@@ -1989,25 +2182,12 @@ class Monitor(QWidget):
             self.face_key = key
         if not self.view3d.isChecked():
             p.drawPixmap(QPointF(22, 78), self.face)
-        signal = radio.signal if n else None
-        if signal is not None:
-            d.txt(
-                47,
-                100,
-                150,
-                f"Signal  {signal} dBm".replace("-", "−"),
-                14,
-                self.theme.left,
-                START,
-                True,
-                True,
-            )
-        else:
-            d.txt(47, 100, 150, "INPUT MAP", 12, self.theme.soft, START, True, True)
+        d.txt(47, 100, 150, tr("3D view") if self.view3d.isChecked() else tr("INPUT MAP"),
+              12, self.theme.soft, START, True, True)
         self.builds = radio.controller_fw, radio.puck_fw
-        d.txt(239, 100, 114, "Controller FW", 13, self.theme.soft, END, True)
+        d.txt(239, 100, 114, tr("Controller FW"), 13, self.theme.soft, END, True)
         d.txt(364, 100, 110, str(radio.controller_fw or "—"), 13, self.theme.text, START, False, True)
-        d.txt(542, 100, 110, "Puck FW", 13, self.theme.soft, END, True)
+        d.txt(542, 100, 110, tr("Puck FW"), 13, self.theme.soft, END, True)
         d.txt(663, 100, 105, str(radio.puck_fw or "—"), 13, self.theme.text, START, False, True)
         if not self.view3d.isChecked():
             p.save()
@@ -2025,27 +2205,27 @@ class Monitor(QWidget):
                     x + 19,
                     555,
                     110,
-                    ("Left grip", "Right grip")[i],
+                    (tr("Left grip"), tr("Right grip"))[i],
                     14,
                     c if on else self.theme.soft,
                     START,
                     True,
                 )
         else:
-            msg = "Access denied" if self.rx.denied else "Wake controller" if self.rx.channels else "Connect controller"
+            msg = tr("Access denied") if self.rx.denied else tr("Wake controller") if self.rx.channels else tr("Connect controller")
             d.txt(41, 555, 182, msg, 13, self.theme.soft, START, True)
         self.details(d, s, bits, moving, n)
         self.scope(d, now, radio, moving, n)
 
     def details(self, d, s, bits, moving, n):
         d.box(810, 80, 366, 504, 17, self.theme.panel, self.theme.edge)
-        d.txt(834, 110, 180, "Sensors", 20, self.theme.text, START, True)
+        for y, height in ((128, 90), (227, 90), (326, 86), (467, 104)):
+            d.inset(822, y, 342, height)
+        d.txt(834, 104, 150, tr("Sensors"), 18, self.theme.text, START, True)
         a = s.analog
-        for y in (139, 245, 353, 443):
-            d.line(834, y, 1152, y)
         for i, c in enumerate((self.theme.left, self.theme.right)):
-            x = 973 + 94 * i
-            d.txt(x, 111, 82, ("LEFT", "RIGHT")[i], 13, c, CENTER, True, True)
+            x = 981 + 90*i
+            d.txt(x, 104, 82, (tr("Left"), tr("Right"))[i], 14, c, CENTER, True)
 
             def number(y, value, lit=True):
                 d.txt(
@@ -2061,75 +2241,77 @@ class Monitor(QWidget):
                 )
 
             for j in (0, 1):
-                number(165 + 26 * j, f"{a[2 + 2 * i + j] / 32768:+.3f}")
-            number(217, "Touch" if bits & (1 << (24, 20)[i]) else "Free", bits & (1 << (24, 20)[i]))
+                number(147 + 26 * j, f"{a[2 + 2 * i + j] / 32768:+.3f}")
+            stick_contact = bits & (1 << (24, 20)[i])
+            number(199, tr("Yes") if stick_contact else tr("No"), stick_contact)
             touched = bits & (1 << (25, 21)[i])
             for j in (0, 1):
-                number(270 + 26 * j, f"{a[6 + 3 * i + j] / 32768:+.3f}" if touched else "—", touched)
-            number(323, f"{a[8 + 3 * i]:,}", touched)
+                number(246 + 26 * j, f"{a[6 + 3 * i + j] / 32768:+.3f}" if touched else "—", touched)
+            number(298, f"{a[8 + 3 * i]:,}", touched)
             value = max(0, min(1, a[i] / 32767))
-            number(380, f"{value * 100:.1f}%")
-            d.box(x + 5, 399, 72, 6, 3, self.theme.edge)
+            number(346, f"{value * 100:.1f}%")
+            d.box(x + 9, 364, 64, 6, 3, self.theme.edge)
             if value:
-                d.box(x + 5, 399, 72 * value, 6, 3, c)
+                d.box(x + 9, 364, 64 * value, 6, 3, c)
             down = bits & (1 << (27, 23)[i])
-            number(422, "On" if down else "Off", down)
+            number(390, tr("On") if down else tr("Off"), down)
         for y, txt in (
-            (165, "Stick X"),
-            (191, "Stick Y"),
-            (217, "Stick touch"),
-            (270, "Pad X"),
-            (296, "Pad Y"),
-            (323, "Pad pressure · raw"),
-            (380, "Trigger · LT / RT"),
-            (422, "Full pull"),
+            (147, tr("Stick X")),
+            (173, tr("Stick Y")),
+            (199, tr("Stick contact")),
+            (246, tr("Pad X")),
+            (272, tr("Pad Y")),
+            (298, tr("Pad pressure · raw")),
+            (346, tr("Trigger · LT / RT")),
+            (390, tr("Full pull")),
         ):
             d.txt(834, y, 135, txt, 14, self.theme.soft)
-        d.txt(834, 471, 150, "Motion", 17, self.theme.text, START, True)
+        d.txt(834, 440, 120, tr("Motion"), 18, self.theme.text, START, True)
         d.txt(
             967,
-            471,
+            440,
             185,
-            "Streaming" if moving else "Idle" if n else "Offline",
+            tr("Streaming") if moving else tr("Idle") if n else tr("Offline"),
             13,
             self.theme.green if moving else self.theme.dim,
             END,
             True,
         )
         if moving:
-            for j, name in enumerate(("Accel · g", "Gyro · °/s")):
-                d.txt(834, 510 + 34 * j, 101, name, 13, self.theme.soft)
+            for j, name in enumerate((tr("Accel · g"), tr("Gyro · °/s"))):
+                d.txt(834, 519 + 30 * j, 95, name, 14, self.theme.soft)
                 for k in range(3):
                     v = s.motion[j * 3 + k] * (2000 if j else 2) / 32768
                     d.txt(
-                        933 + 73 * k,
-                        510 + 34 * j,
+                        933 + 75 * k,
+                        519 + 30 * j,
                         69,
                         f"{v:+.1f}" if j else f"{v:+.2f}",
-                        13,
+                        14,
                         self.theme.text,
-                        END,
+                        CENTER,
                         False,
                         True,
                     )
             for k, axis in enumerate("XYZ"):
-                d.txt(933 + 73 * k, 565, 69, axis, 11, self.theme.dim, END, False, True)
+                d.txt(933 + 75 * k, 487, 69, axis, 13, self.theme.soft, CENTER, False, True)
         else:
             if not n:
-                message = ("Wake the controller to view motion.",)
-            elif self.held:
-                message = ("Resume to view live motion.",)
+                message = (tr("Wake the controller to view motion."),)
             elif self.mode != GYRO and not self.view3d.isChecked():
-                message = ("Open 3D view or select Gyro to start", "the gyroscope and accelerometer.")
+                message = (tr("Open 3D view or select Gyro to start the gyroscope and accelerometer."),)
             elif self.current and self.current.motion_tries >= 3:
                 message = (
-                    "Motion stream stalled.",
-                    "Triton will retry automatically.",
+                    tr("Motion stream stalled."),
+                    tr("Triton will retry automatically."),
                 )
             else:
-                message = ("Requesting motion data…",)
-            for j, line in enumerate(message):
-                d.txt(834, 511 + j * 22, 320, line, 14, self.theme.soft)
+                message = (tr("Requesting motion data…"),)
+            d.p.setFont(text_font(14, False, False))
+            d.p.setPen(QColor(self.theme.soft))
+            d.p.drawText(QRectF(834, 477, 318, 84),
+                         A.AlignLeft | A.AlignVCenter | A.AlignAbsolute | Qt.TextFlag.TextWordWrap,
+                         "\n".join(message))
 
     def radio_history(self, d, radio, online):
         points = radio.points
@@ -2141,11 +2323,12 @@ class Monitor(QWidget):
             if abs(nearest[0] - self.cursor_time) < 1:
                 focus = nearest
         if focus:
-            info = f"{focus[1]} dBm   ·   {60 - focus[0]:.2f} s ago"
+            info = tr("{signal} dBm   ·   {seconds} s ago", signal=focus[1], seconds=f"{60 - focus[0]:.2f}")
         elif series:
-            info = f"Low {min(series)}  Median {median(series):g}  High {max(series)} dBm"
+            info = tr("Low {low}  Median {median}  High {high} dBm", low=min(series),
+                      median=f"{median(series):g}", high=max(series))
         else:
-            info = "Received signal  ·  dBm"
+            info = tr("Received signal  ·  dBm")
         d.txt(205, 632, 268, info.replace("-", "−"), 12, self.theme.left, START, False, True)
         floor = min(-90, 30 * (min(series) // 30)) if series else -90
 
@@ -2162,7 +2345,7 @@ class Monitor(QWidget):
         for i in range(0, 61, 10):
             x = px(i)
             d.line(x, 664, x, 742, self.theme.subgrid)
-            tag = f"−{60 - i}s" if i < 60 else ("Hold" if self.held else "Now")
+            tag = f"−{60 - i}s" if i < 60 else tr("Now")
             d.txt(
                 x - 32 if i < 60 else x - 64,
                 758,
@@ -2197,7 +2380,7 @@ class Monitor(QWidget):
             left = min(1067, max(120, u + 5))
             if left >= end_label:
                 d.box(left, 721, 85, 20, 5, self.theme.bg, self.theme.edge)
-                d.txt(left, 731, 85, kind, 12, c, CENTER, True)
+                d.txt(left, 731, 85, tr(kind), 12, c, CENTER, True)
                 end_label = left + 90
         if focus:
             u, v = px(focus[0]), py(focus[1])
@@ -2205,11 +2388,11 @@ class Monitor(QWidget):
             d.dot(u, v, 4, self.theme.bg, self.theme.left, 2)
         if not points:
             msg = (
-                "USB-C active. Select a puck slot for wireless signal."
+                tr("USB-C active. Select a puck slot for wireless signal.")
                 if radio.wired
-                else "Waiting for a wireless signal"
+                else tr("Waiting for a wireless signal")
                 if radio.port
-                else "Connect a Steam Controller Puck"
+                else tr("Connect a Steam Controller Puck")
             )
             d.txt(200, 703, 845, msg, 14, self.theme.soft, CENTER)
 
@@ -2240,9 +2423,9 @@ class Monitor(QWidget):
                 d.txt(236, 632, 220, f"{value}  ·  {label}", 14, ink, START, True)
             previous_end, previous_y = end, y
         if previous_end is None:
-            d.txt(299, 703, 660, "Waiting for controller input", 14, self.theme.soft, CENTER)
+            d.txt(299, 703, 660, tr("Waiting for controller input"), 14, self.theme.soft, CENTER)
         elif previous_end != now:
-            d.txt(210, 632, 250, "Waiting for input", 13, self.theme.soft)
+            d.txt(210, 632, 250, tr("Waiting for input"), 13, self.theme.soft)
 
     def plot(self, d, rows, now, lo, hi, colors):
         # Scroll finished segments as one cached layer. Only the newest
@@ -2277,10 +2460,7 @@ class Monitor(QWidget):
 
     def scope(self, d, now, radio, moving, n):
         d.box(24, 600, 1152, 178, 17, self.theme.panel, self.theme.edge)
-        d.txt(47, 631, 160, "Signal history", 18, self.theme.text, START, True)
-        if self.held and (self.trace is None or self.trace.mode != self.mode):
-            d.txt(299, 701, 660, "Resume to start this chart", 14, self.theme.soft, CENTER)
-            return
+        d.txt(47, 631, 146, tr("Signal history"), 18, self.theme.text, START, True)
         rows = self.trace.rows if self.trace is not None else ()
         if self.mode == RADIO:
             self.radio_history(d, radio, n)
@@ -2292,7 +2472,7 @@ class Monitor(QWidget):
                 x - 32 if i < 8 else x - 64,
                 757,
                 64,
-                ("−" + str(8 - i) + "s") if i < 8 else ("Hold" if self.held else "Now"),
+                ("−" + str(8 - i) + "s") if i < 8 else tr("Now"),
                 11,
                 self.theme.soft,
                 CENTER if i < 8 else END,
@@ -2303,9 +2483,9 @@ class Monitor(QWidget):
             self.grip_history(d, now, rows)
             return
         legend = (
-            ("Left travel", "Right travel"),
+            (tr("Left travel"), tr("Right travel")),
             ("LT", "RT"),
-            ("Left pad", "Right pad"),
+            (tr("Left pad"), tr("Right pad")),
             ("X", "Y", "Z"),
         )[self.mode]
         colors = (self.theme.left, self.theme.right, self.theme.third)
@@ -2339,14 +2519,17 @@ class Monitor(QWidget):
         if rows:
             self.plot(d, rows, now, lo, hi, colors[: len(legend)])
         if self.mode == 3 and not moving:
-            d.txt(299, 701, 660, "Waiting for motion samples", 14, self.theme.soft, CENTER)
+            d.txt(299, 701, 660, tr("Waiting for motion samples"), 14, self.theme.soft, CENTER)
         elif not n:
-            d.txt(299, 701, 660, "Waiting for controller input", 14, self.theme.soft, CENTER)
+            d.txt(299, 701, 660, tr("Waiting for controller input"), 14, self.theme.soft, CENTER)
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    i18n.load_fonts()
     app.setApplicationName("Triton")
+    if i18n.language() == "fa":
+        app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     app.setApplicationVersion(VERSION)
     app.setDesktopFileName("triton-monitor")
     smoke = "--smoke-test" in sys.argv
@@ -2358,7 +2541,7 @@ if __name__ == "__main__":
             if not instance.acquire(request):
                 sys.exit(0)
         except OSError as exc:
-            QMessageBox.warning(None, "Triton startup", str(exc))
+            QMessageBox.warning(None, tr("Triton startup"), str(exc))
             sys.exit(1)
     app.setQuitOnLastWindowClosed(False)
     win = Monitor()

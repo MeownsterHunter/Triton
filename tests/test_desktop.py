@@ -30,11 +30,199 @@ class Desktop(unittest.TestCase):
         self.a = self.w.automations
         self.addCleanup(self.w.shutdown)
 
+    def test_puck_badge_tracks_usb_without_active_controller(self):
+        self.assertFalse(self.w.puck.art.isNull())
+        for present in (True, False, True):
+            self.w.rx.puck_present = present
+            self.w.refresh()
+            self.assertEqual(self.w.puck.connected, present)
+            self.assertFalse(self.w.is_docked)
+
+    def test_braid_tracks_theme_and_usb_in_both_views(self):
+        self.w.show()
+        self.app.processEvents()
+        popout = tr.QWidget()
+        self.addCleanup(popout.close)
+        self.w.popout_puck = tr.PuckBadge(popout, standalone=True)
+        popout.resize(680, 400)
+        popout.show()
+        self.app.processEvents()
+        badges = self.w.puck, self.w.popout_puck
+        self.assertEqual(popout.width(), badges[1].geometry().right()+1)
+        self.w.rx.puck_present = True
+        self.w.refresh()
+        previous = None
+        for theme in tr.THEMES.values():
+            self.w.apply_theme(theme)
+            for badge in badges:
+                self.assertIs(badge.theme, theme)
+                self.assertTrue(badge.connected)
+            # Inspect only the arc, excluding the Puck body and USB status dot.
+            braid = tr.puck_cable(theme.pad_left, 134).toImage().copy(80, 7, 54, 24)
+            self.assertFalse(braid.isNull())
+            self.assertNotEqual(previous, braid)
+            previous = braid
+        self.w.rx.puck_present = False
+        self.w.refresh()
+        for badge in badges:
+            self.assertFalse(badge.connected)
+            self.assertFalse(badge.grab().isNull())
+
+    def test_language_switch_preserves_engine_activity_draft_and_simulation(self):
+        app, w, auto = self.app, self.w, self.a
+        self.addCleanup(app.setLayoutDirection, app.layoutDirection())
+        self.addCleanup(tr.i18n.set_language, tr.i18n.language())
+        w.show()
+        rule = Rule("low", "notify", name="Battery alert")
+        auto.apply("Preview", [rule])
+        auto.record("Preview", rule)
+        engine = auto.engine
+        auto.open()
+        d = auto.editor
+        d.rule_name.selectAll()
+        QTest.keyClicks(d.rule_name, "My draft")
+        undo = len(d.board.undo_log)
+        self.assertTrue(undo)
+        selected = d.board.selected
+        for locale in ("es", "fa", "al_bhed", "en"):
+            w.change_language(locale)
+            app.processEvents()
+            self.assertEqual(w.isRightToLeft(), locale == "fa")
+            self.assertIs(auto.engine, engine)
+            self.assertIs(auto.editor, d)
+            self.assertTrue(d.dirty)
+            self.assertEqual(d.rule_name.text(), "My draft")
+            self.assertEqual(d.board.selected, selected)
+            self.assertEqual(len(d.board.undo_log), undo)
+            self.assertEqual(w.tray_rules.text(), tr.tr("Automation…"))
+            self.assertEqual(d.heading.text(), tr.tr("Automation"))
+            self.assertEqual(d.mode.currentText(), "Preview")
+            self.assertEqual(d.mode.text(), tr.tr("Preview"))
+            self.assertIn(tr.tr("Preview"), d.history.item(0).text())
+            self.assertIn(rule.trigger, d.history.item(0).text())
+        d.run_test()
+        w.change_language("es")
+        self.assertTrue(d.timer.isActive())
+        self.assertIn(d.board.active.blocks[0].title, d.history.item(0).text())
+        d.stop_test()
+
+    def test_space_keeps_input_automation_and_3d_live(self):
+        from dataclasses import replace
+        import controller_view
+        ch = tr.Channel("Puck slot 1", "1-10", 1)
+        ch.info.poll = Mock()
+        self.enterContext(patch.object(self.w.rx, "inputs", return_value=[ch]))
+        self.a.apply("Preview", [PICKUP])
+        self.a.step = Mock()
+        self.w.show()
+        self.app.processEvents()
+        ch.sample = replace(tr.IDLE, time=tr.monotonic(), seq=1)
+        self.w.refresh()
+        QTest.keyClick(self.w, tr.Qt.Key.Key_Space)
+        self.a.step.reset_mock()
+        model = Mock()
+        model.setVisible.side_effect = lambda visible: self.assertTrue(model.sync.called)
+        with patch.object(controller_view, "ControllerView", return_value=model), \
+                patch.object(tr.QApplication, "platformName", return_value="wayland"), \
+                patch.object(tr.Path, "is_file", return_value=True):
+            self.w.view3d.click()
+        self.assertTrue(model.setVisible.called)
+        self.assertIs(self.w.motion_channel, ch)
+        ch.sample = replace(ch.sample, time=tr.monotonic(), keys=1, seq=2)
+        self.w.refresh()
+        self.assertIs(self.w.view[1], ch.sample)
+        self.assertEqual(self.w.view[2], 1)
+        self.assertTrue(self.w.source.isEnabled())
+        self.assertTrue(self.a.step.called)
+        model.sync.assert_called_with(ch.sample, 1, self.w.theme)
+        ch.sample = None
+        self.w.refresh()
+        self.assertIsNone(self.w.motion_channel)
+        self.assertIsNone(self.w.trace)
+        model.sync.assert_called_with(tr.IDLE, 0, self.w.theme)
+
+    def test_header_groups_power_and_distinguishes_input_from_signal(self):
+        def header(power=None, rate=None, gaps=0, online=False, wired=False):
+            art = Mock()
+            self.w.header(art, power, rate, gaps, online, wired)
+            return {call.args[3]: call.args[0] for call in art.txt.call_args_list}
+
+        idle = header()
+        self.assertIn("Waiting for input", idle)
+        self.assertIn("Dock unknown", idle)
+        self.assertNotIn("Undocked", idle)
+        self.w.is_docked = True
+        full = header((4, 100, 4180, 4980, 106), 264, 0, True)
+        self.assertIn("264 input reports/s", full)
+        self.assertIn("0 gaps in reports", full)
+        self.assertNotIn("LIVE", full)
+        for label in ("Docked", "100%", "Full", "Dock input", "4.98 V  ≈106 mA"):
+            self.assertTrue(477 <= full[label] < 870)
+        self.w.is_docked = False
+        wired = header((2, 70, 3940, 5000, 312), 260, 1, True, True)
+        self.assertIn("1 gap in reports", wired)
+        self.assertIn("USB input", wired)
+        self.assertIn("Charging", wired)
+        self.assertNotIn("Dock input", wired)
+
+    def test_signal_readout_expires_and_survives_view_switches(self):
+        from dataclasses import replace
+        ch = tr.Channel("Puck", "1-10", 1)
+        ch.info.poll = Mock()
+        self.enterContext(patch.object(self.w.rx, "inputs", return_value=[ch]))
+        self.w.show()
+        now = tr.monotonic()
+        ch.sample = replace(tr.IDLE, time=now)
+        ch.signal = now, -52
+        self.w.refresh()
+        self.assertEqual(self.w.source.signal_dbm, -52)
+        self.w.choose(tr.GRIPS)
+        self.w.refresh()
+        self.assertEqual(self.w.source.signal_dbm, -52)
+        ch.signal = now - 4, -52
+        self.w.refresh()
+        self.assertIsNone(self.w.source.signal_dbm)
+
+    def test_stick_contact_tracks_each_side_and_disconnect(self):
+        left, right = 1 << 24, 1 << 20
+        for bits, connected, expected in (
+            (0, True, ("No", "No")),
+            (left, True, ("Yes", "No")),
+            (right, True, ("No", "Yes")),
+            (left | right, True, ("Yes", "Yes")),
+            (left | right, False, ("—", "—")),
+        ):
+            with self.subTest(bits=bits, connected=connected):
+                art = Mock()
+                self.w.details(art, tr.IDLE, bits, False, connected)
+                contact_y = next(c.args[1] for c in art.txt.call_args_list if c.args[3] == "Stick contact")
+                row = sorted((c.args[0], c.args[3]) for c in art.txt.call_args_list if c.args[1] == contact_y)
+                self.assertEqual([text for _, text in row], ["Stick contact", *expected])
+
     def test_automation_label_opens_editor(self):
         self.assertEqual(self.w.rules.text(), "Automation")
         self.assertEqual(self.w.tray_rules.text(), "Automation…")
         self.w.tray_rules.trigger()
         self.assertTrue(self.a.editor.isVisible())
+
+    def test_dashboard_quit_stops_background_work(self):
+        self.w.launch("show")
+        self.a.apply("Preview", [PICKUP])
+        self.a.open()
+        self.a.editor.close()
+        self.assertIsNotNone(self.a.engine)
+        self.assertTrue(self.w.quit_button.isVisible())
+        self.assertEqual(self.w.quit_button.text(), "Quit")
+        self.assertGreater(self.w.quit_button.x(), self.w.themes.geometry().right())
+        job = Mock()
+        self.a.pending[PICKUP] = job, 1
+        with patch.object(tr.QApplication, "quit") as quit_app:
+            self.w.quit_button.click()
+            quit_app.assert_called_once()
+        job.stop.assert_called_once()
+        self.assertIsNone(self.a.engine)
+        self.assertFalse(self.w.rx.timer.isActive())
+        self.assertFalse(self.a.tray.isVisible())
 
     def test_close_reopen_quit(self):
         self.w.launch("show")
@@ -135,6 +323,17 @@ class Desktop(unittest.TestCase):
             self.a.step(4,{1:dock})
             job.return_value.stop.assert_called_once()
             self.assertFalse(self.a.pending)
+
+
+class Discovery(unittest.TestCase):
+    def test_detects_puck_even_when_sleeping_or_access_denied(self):
+        rx = Mock(channels={})
+        with patch.object(tr, "WINDOWS", False), patch.object(tr, "endpoints") as devices, \
+                patch.object(tr.os, "open", side_effect=PermissionError):
+            for interface in (6, 0, 2, None):
+                devices.return_value = [] if interface is None else [("dev", "hidraw0", interface)]
+                tr.Receiver.scan(rx)
+                self.assertEqual(rx.puck_present, interface in (6, 2))
 
 
 class Startup(unittest.TestCase):

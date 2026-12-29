@@ -23,3 +23,7 @@ Triton is an unofficial hardware monitoring utility. Sensor readings and diagnos
 ## Optional controller model
 
 The [3D artwork](model/README.md) adapts Valve Corporation's 2026 controller CAD. It is separately licensed under [CC BY-NC-SA 4.0](model/LICENSE.txt) for noncommercial use. Keep its credits and license with the model. Triton's code remains GPL-3.0-only and runs in 2D without the artwork.
+
+## Fonts
+
+Triton ships renamed subsets of [Noto Sans Egyptian Hieroglyphs](https://github.com/google/fonts/tree/main/ofl/notosansegyptianhieroglyphs), [Noto Sans Symbols](https://github.com/google/fonts/tree/main/ofl/notosanssymbols), [Noto Sans Symbols 2](https://github.com/google/fonts/tree/main/ofl/notosanssymbols2), [Noto Emoji](https://github.com/google/fonts/tree/main/ofl/notoemoji) and [Noto Sans Tamil](https://github.com/google/fonts/tree/main/ofl/notosanstamil). The copyright notices and SIL Open Font License 1.1 are in [i18n/OFL.txt](i18n/OFL.txt). The subsets are generated with [fontTools](https://fonttools.readthedocs.io/) using tools/subset_fonts.py. The Wingdings option uses [Unicode equivalents](https://www.alanwood.net/demos/wingdings.html). No Microsoft font is distributed.

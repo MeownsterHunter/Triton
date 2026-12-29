@@ -139,7 +139,7 @@ class Geometry(unittest.TestCase):
         view = Mock(orient=Orientation(), zoom=1.4, state=None)
         view.reset.side_effect = lambda **kw: ControllerView.reset(view, **kw)
         view.orient.rotation = QQuaternion.fromEulerAngles(12, 30, 18)
-        w = Mock(model=view, held=None, motion_channel=None)
+        w = Mock(model=view, motion_channel=None)
         w.popout_active.return_value = False
         tr.Monitor.focus_changed(w, tr.Qt.ApplicationState.ApplicationInactive)
         view.reset.assert_not_called()

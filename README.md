@@ -54,9 +54,17 @@ Triton records only the selected chart. You get one minute of signal history or 
 | `G` or `6` | Grip contact | Touch only. 0 = neither, 1 = left, 2 = right, 3 = both. |
 | `4` | Gyro | Rotation in degrees per second. The Sensors panel also shows acceleration. |
 
-Press `Space` to pause or resume. Press `T` to preview the 11 themes, then click one to save it or press `Esc` to cancel. `F1` opens About.
+Press `T` to preview the 11 themes, then click one to save it or press `Esc` to cancel. `F1` opens About.
 
 Hover over **Controller FW** or **Puck FW** for the firmware build date in UTC. A dash means the build ID is unavailable.
+
+## Language
+
+Choose **Language** from the dashboard or press `L`. The app switches immediately and keeps your draft rules. The four playful modes keep the Language button in English so you can switch back. To override your saved choice for one launch on Linux, run `TRITON_LANGUAGE=en triton-monitor`.
+
+English (Jamaica, UK and Australia) uses regional spelling. The first translations cover Spanish, Italian, Japanese, Simplified Chinese, Korean, French, Tamil, Hindi, Farsi and Latin. Missing translations fall back to English. Run `python tools/extract_i18n.py` to list the current messages. Keep the names and formatting of fields such as `{value}` unchanged when editing the JSON files in `i18n/`.
+
+Egyptian hieroglyphs spell English sounds with signs. Wingdings maps letters to Unicode symbols. Al Bhed uses its letter substitution, and Minionese uses an original playful vocabulary. Rule names, file paths and input values stay as you entered them.
 
 ## 3D view and tray
 
@@ -68,7 +76,7 @@ Triton opens the monitor on every launch, including sign-in. Launching it again 
 
 Choose **Pop out 3D controller** in the tray for a separate, resizable controller window. Press `Esc` in that window to close it. Both views share one sensor stream.
 
-Closing the dashboard or pressing `Ctrl+M` hides it in the tray. Hiding stops chart capture. Triton releases its motion stream once the last view using it is hidden or closed. Monitoring and rules continue. **Quit Triton** or `Ctrl+Q` stops monitoring, cancels pending actions and exits the app. Programs already opened by a rule stay open. On desktops without a tray, closing the window exits.
+Closing the dashboard or pressing `Ctrl+M` hides it in the tray. Hiding stops chart capture. Triton releases its motion stream once the last view using it is hidden or closed. Monitoring and rules continue. **Quit** on the dashboard, **Quit Triton** in the tray, or `Ctrl+Q` stops monitoring, cancels pending actions and exits the app. Programs already opened by a rule stay open. On desktops without a tray, closing the window exits.
 
 **Start at sign-in** shows the saved On or Off setting. Changing it affects your next sign-in and leaves this session running. Windows uses the current user's Run entry. Linux uses desktop autostart or a user unit on Hyprland sessions with the Hyprland session target. Quit stays in effect until you open Triton again or sign in with startup enabled.
 
@@ -84,15 +92,17 @@ The mode applies to all enabled rules. Open **Mode** to see what each option doe
 | Preview | Real controller matches appear in **Activity**. No actions run. | Check that picking up the controller triggers your rule. |
 | Live | Matches run the configured actions, even while Triton is in the tray. | Wake the display or open Steam on pickup. |
 
-1. Drag a trigger from **Step library** into **Rule flow**. Each trigger starts a rule.
+1. Click **+ New rule**, enter a name and drag a trigger from **Step library** onto the blank canvas. If you skip the name, the list shows the trigger instead.
 2. Drag any conditions below the trigger. **Grip contact** checks which hand touches the controller after pickup. **Connection** filters by USB-C, Puck or slot. **Battery level** requires a fresh reading at or above your chosen percentage.
-3. Drag up to eight actions into the rule in the order you want them to run. Click a step in **Rule flow** to edit it. A line shows where a dragged step will land.
+3. Drag up to eight actions into the rule in the order you want them to run. Click a step on the **Rule canvas** to edit it. A line shows where a dragged step will land.
 4. **Simulate rule** simulates a match and highlights each step. It sends no commands. Existing Live rules continue to run.
 5. Choose **Preview** and click **Apply** to save your rules and watch real controller events in **Activity**. Select **Live** and **Apply** when you want the actions to run. **Stop now** immediately switches saved rules off, even with an unfinished draft.
 
-Drag a step to move it and everything below it. Shift-drag moves just one condition or action. Drag empty space to pan, scroll to zoom, or click **Fit** to see all rules. Delete removes the selected step or the entire rule if you select its trigger. Use `Ctrl+Z` to undo and `Ctrl+Shift+Z` to redo.
+Select a rule under **Rules** to edit it. The canvas shows just that rule and its branches. Switching rules keeps your draft edits. Use **↑** and **↓** to reorder the list. When several rules match at once, Triton starts them in list order. Select a rule and click **Delete rule** to remove it and its branches.
 
-**Apply** (`Ctrl+S`) saves complete rules and their positions in your local profile. Closing the editor keeps unfinished edits until Triton quits. **File → Revert to saved rules** restores the last applied version. Rules work in the tray. Pausing Triton pauses the engine.
+Drag a step to move it and everything below it. Shift-drag moves just one condition or action. Drag empty space to pan, scroll to zoom, or click **Fit** to see the whole rule. Delete removes the selected step or the entire rule if you select its trigger. Use `Ctrl+Z` to undo and `Ctrl+Shift+Z` to redo.
+
+**Apply** (`Ctrl+S`) saves complete rules and their positions in your local profile. Closing the editor keeps unfinished edits until Triton quits. **File → Revert to saved rules** restores the last applied version. Rules work in the tray.
 
 ### Branches
 
@@ -142,7 +152,15 @@ For example, this rule watches the second Puck slot and brings up Triton when th
 
 Each rule requires an `event` and an `actions` array. Rules with the same nonzero `branch_group` (1–100) share a trigger in the editor. Each path includes its full trigger settings and actions. Optional fields include `enabled`, `source` (`all`, `usb`, `puck`, or `1` through `4` as strings) and `cooldown_ms`. Event IDs are `pickup`, `dock`, `low`, `lost` and `chord`. Pickup grip choices are `left`, `right`, `either`, `both` and `any` (no grip required). For pickup, dock or button events, set `minimum` to require a battery percentage from 1 to 100. For **Battery** (event ID `low`), set `value` to the percentage. Add `"rising": true` to trigger on increasing charge. Existing rules trigger on falling charge. For a chord, set `first`, `second` and `hold_ms`. The action IDs are `notify`, `display`, `steam`, `wake` (combined), `show`, `launch` and `workspace`. For a workspace action include an integer `workspace` from 1 to 99.
 
+## Reading the dashboard
+
+The Puck selector shows wireless signal strength in dBm. The input rate beside it counts controller reports per second. Each break in the report sequence counts as one gap, even when several reports are missing. **Waiting for input** means the controller has stopped sending fresh reports.
+
+The battery icon shows the controller’s charge. **Dock input** shows the voltage and estimated current at the charging contacts. A wired controller shows **USB input** instead.
+
 ## Dock status
+
+The input map and 3D views show a braided cable and green dot while the USB Puck is connected. The braid follows your theme. Unplugging the Puck hides the cable and shows a red crossed circle. A bright green **Undocked** badge means Triton sees no powered dock contact. **Dock unknown** appears while waiting for controller input. A darker **Docked** badge with a checkmark confirms powered contact.
 
 Triton shows **Docked** once the Puck reports contact and the controller reports at least 4.0 V of input voltage. Allow a few seconds for the first reading. It expires after eight seconds.
 
@@ -163,7 +181,7 @@ The Puck also lost its wireless connection when we suspended just the Puck over 
 - If input stops, wake the controller and check the source menu. On Windows, close other apps using the controller.
 - If the signal chart is empty, select a Puck slot. Signal strength is only available over wireless.
 - If a grip stays lit, press `G` and compare the readings on and off the Puck. Let go of the controller each time.
-- Triton automatically retries a stalled motion stream. It uses an existing motion stream or requests one while Gyro or the 3D view is visible. It releases its own stream when neither view needs it, or when you pause, hide, minimize or quit.
+- Triton automatically retries a stalled motion stream. It uses an existing motion stream or requests one while Gyro or the 3D view is visible. It releases its own stream when neither view needs it, or when you hide, minimize or quit.
 
 When [reporting a bug](https://github.com/MeownsterHunter/Triton/issues), include your OS, Triton version, connection type and steps to reproduce it. Omit serial numbers and device paths.
 
@@ -197,7 +215,7 @@ py -3.12 -m venv .venv
 
 </details>
 
-To skip packaging, install the dependencies and run `python Triton.py`. Keep `controller_view.py`, `model/`, `themes/`, `automation_ui.py`, `blocks.py`, `desktop_runtime.py`, `hypr_actions.py`, `triton_automation.py` and `winhid.py` beside the script. Add `--smoke-test` to render one frame and exit.
+To skip packaging, install the dependencies and run `python Triton.py`. Keep `controller_view.py`, `model/`, `themes/`, `i18n.py`, `i18n/`, `language_styles.py`, `automation_ui.py`, `blocks.py`, `desktop_runtime.py`, `hypr_actions.py`, `triton_automation.py` and `winhid.py` beside the script. Add `--smoke-test` to render one frame and exit.
 
 ## License and notices
 

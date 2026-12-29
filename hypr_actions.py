@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Run ordered Hyprland actions without blocking Qt or keeping a helper alive."""
+from i18n import mark, tr
 import json
 import re
 from time import monotonic
@@ -24,7 +25,7 @@ def target_output(monitors, workspaces, workspace):
         for m in candidates:
             if test(m) and re.fullmatch(r"[a-zA-Z0-9_.-]+", m["name"]):
                 return m["name"]
-    raise ValueError("No display available")
+    raise ValueError(tr("No display available"))
 
 
 def query(name):
@@ -51,14 +52,14 @@ def sequence(rule, send):
                 if any(m["name"] == output and m.get("dpmsStatus") for m in displays):
                     break
             else:
-                return "Wake unconfirmed"
+                return mark("Wake unconfirmed")
             if action.action == "display":
                 continue
         if action.action in ("workspace", "steam", "wake", "launch", "show"):
             deadline = monotonic() + 120
             while (yield query("locked")).get("locked") is not False:
                 if monotonic() >= deadline:
-                    return "Desktop locked"
+                    return mark("Desktop locked")
                 yield 750
         if action.action == "workspace":
             selected = action.workspace
@@ -69,14 +70,14 @@ def sequence(rule, send):
             from triton_automation import Action
             action = Action("steam")
         if not send(action, rule.trigger):
-            return "Unavailable"
+            return mark("Unavailable")
         if action.action != "steam" or selected is None:
             continue
         deadline = monotonic() + 75
         while monotonic() < deadline:
             yield 750
             if (yield query("locked")).get("locked") is not False:
-                return "Desktop locked"
+                return mark("Desktop locked")
             client = steam_window((yield query("clients")))
             if client is None:
                 continue
@@ -90,8 +91,8 @@ def sequence(rule, send):
                     and (yield query("activewindow")).get("address") == address):
                 break
         else:
-            return "Focus unconfirmed"
-    return "Sent"
+            return mark("Focus unconfirmed")
+    return mark("Sent")
 
 
 class HyprActions(QObject):
@@ -117,7 +118,7 @@ class HyprActions(QObject):
 
     def error(self, *_):
         if self.steps is not None:
-            self.finished.emit("Failed")
+            self.finished.emit(mark("Failed"))
 
     def resume(self):
         if self.command.state() != QProcess.ProcessState.NotRunning:

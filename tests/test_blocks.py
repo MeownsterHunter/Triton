@@ -25,6 +25,15 @@ class StackTests(unittest.TestCase):
             self.assertEqual(Stack.from_rule(r, QPointF()).compile(), r)
             self.assertEqual(import_rules(export_rules([r])), [r])
 
+    def test_simultaneous_matches_follow_rule_order_across_slots(self):
+        rules = [Rule("dock", "show", source="2"), Rule("dock", "notify", source="1")]
+        engine = Engine(rules)
+        def sample(t, docked):
+            return engine.step(t, {i: Reading(0, t, 80, "Docked" if docked else "Undocked",
+                                               2 if docked else 0, docked, str(i)) for i in (1, 2)})
+        sample(0, False)
+        self.assertEqual(sample(2, True), rules)
+
     def test_unknown_or_low_battery_blocks_action(self):
         r = Rule("dock", "notify", minimum=40, source="1")
         for percent, slot, match in [(None, "1", False), (39, "1", False),
@@ -244,22 +253,98 @@ class CanvasTests(unittest.TestCase):
         self.assertEqual(self.auto.editor.board.stacks[0].pos, pos)
         self.assertEqual(self.auto.editor.compile_rules(), self.auto.rules)
 
-    def test_tail_and_single_step_between_stacks(self):
+    def test_only_the_current_rule_can_receive_steps(self):
         b = self.b
-        b.load([Rule("pickup", "show", grip="any", then=(Action("steam"),)),
-                Rule("low", "notify")], [[40, 40], [360, 40]])
+        rules = [Rule("pickup", "show", grip="any", then=(Action("steam"),)),
+                 Rule("low", "notify")]
+        b.load(rules, [[40, 40], [360, 40]])
         start = QPoint(80, 60 + HEIGHT)
-        end = QPoint(400, 60 + HEIGHT)
-        self.drag(b, start, end)
-        self.assertEqual([len(s.blocks) for s in b.stacks], [1, 4])
+        hidden = QPoint(400, 60 + HEIGHT)
+        self.assertIsNone(b.hit(QPointF(hidden)))
+        self.drag(b, start, hidden)
+        self.assertEqual(self.d.compile_rules(), rules)
+        self.assertFalse(b.undo_log)
+        self.drag(b, start, QPoint(80, 60 + 2*HEIGHT), Qt.ShiftModifier)
+        self.assertEqual(self.d.compile_rules(), [Rule("pickup", "steam", grip="any",
+                         then=(Action("show"),)), rules[1]])
         b.undo()
-        self.assertEqual([len(s.blocks) for s in b.stacks], [3, 2])
+        self.assertEqual(self.d.compile_rules(), rules)
         b.undo(True)
-        self.assertEqual([len(s.blocks) for s in b.stacks], [1, 4])
+        self.assertEqual(self.d.compile_rules()[0].action, "steam")
+        self.drag_step("dock")
+        self.assertEqual(len(b.stacks), 2)
+        self.assertIn("New rule", self.d.feedback.text())
+
+    def test_select_name_reorder_delete_and_restore(self):
+        d, b = self.d, self.b
+        b.load([Rule("dock", "notify", name="Charging")])
+        d.new_button.click()
+        self.assertFalse(b.visible_roots())
+        self.assertEqual(d.rule_list.currentRow(), -1)
+        self.assertEqual(d.rule_name.text(), "")
+        self.drag_step("show")
+        self.assertEqual(len(b.stacks), 1)
+        QTest.keyClicks(d.rule_name, "Power")
+        self.assertEqual(d.rule_list.item(1).text(), "Power")
+        d.rule_list.setCurrentRow(0)
+        self.assertEqual(d.rule_name.text(), "Charging")
+        d.save()
+        self.assertIn("trigger", d.feedback.text())
+        self.assertEqual(d.rule_list.currentRow(), 1)
+        self.assertEqual(d.rule_name.text(), "Power")
+        self.drag_step("low")
+        self.drag_step("show", 1)
+        d.move_up.click()
+        self.assertEqual(b.visible_roots(), [b.stacks[0]])
+        self.assertFalse(d.move_up.isEnabled())
+        self.assertTrue(d.move_down.isEnabled())
+        d.rule_list.setCurrentRow(1)
+        self.assertIs(b.active, b.stacks[1])
+        self.assertEqual(d.delete_button.text(), "Delete rule")
+        d.delete_button.click()
+        self.assertEqual(d.rule_name.text(), "Power")
         b.undo()
-        self.drag(b, start, end, Qt.ShiftModifier)
-        self.assertEqual(self.d.compile_rules(), [Rule("pickup", "steam", grip="any"),
-                         Rule("low", "show", then=(Action("notify"),))])
+        self.assertEqual(d.rule_name.text(), "Charging")
+        d.rule_name.selectAll()
+        QTest.keyClicks(d.rule_name, "On dock")
+        d.save()
+        self.assertEqual([r.name for r in self.auto.rules], ["Power", "On dock"])
+        d.close()
+        self.auto.open()
+        d = self.auto.editor
+        self.assertEqual([s.name for s in d.board.stacks], ["Power", "On dock"])
+        d.move_down.click()
+        self.assertEqual(d.rule_list.currentRow(), 1)
+        self.assertEqual(d.rule_name.text(), "Power")
+        d.delete_button.click()
+        d.delete_button.click()
+        self.assertEqual(d.rule_list.count(), 0)
+        self.assertFalse(d.board.visible_roots())
+        self.assertEqual(d.rule_name.text(), "")
+
+    def test_branch_group_stays_together_in_list_and_draft(self):
+        d, b = self.d, self.b
+        b.load([Rule("lost", "show"), Rule("chord", "notify", branch_group=2, second="A"),
+                Rule("chord", "show", branch_group=2, second="B")])
+        self.assertEqual(d.rule_list.count(), 2)
+        d.rule_list.setCurrentRow(1)
+        QTest.keyClicks(d.rule_name, "Combos")
+        d.move_up.click()
+        self.assertEqual(len(b.active.branches), 2)
+        names = ["Combos", "Combos", ""]
+        rules = d.compile_rules()
+        self.assertEqual([r.name for r in decode(encode("Preview", rules))[1]], names)
+        self.assertEqual([r.name for r in import_rules(export_rules(rules))], names)
+        d.flash(rules[2])
+        self.assertIsNone(b.playing)
+        d.close()
+        self.auto.open()
+        d = self.auto.editor
+        self.assertEqual(d.rule_name.text(), "Combos")
+        d.delete_button.click()
+        self.assertEqual(d.compile_rules(), [rules[-1]])
+        d.undo_button.click()
+        self.assertEqual([r.name for r in d.compile_rules()], names)
 
     def test_fitted_rule_stays_visible_above_activity_after_resize(self):
         rule = Rule("pickup", "display", then=(Action("workspace", workspace=2), Action("steam")))
@@ -283,12 +368,15 @@ class CanvasTests(unittest.TestCase):
         self.d.save()
         self.assertEqual(self.auto.mode, "Preview")
         before = list(self.auto.rules)
+        self.d.new_button.click()
         self.drag_step("low")
         self.drag_step("battery", 1)
-        self.assertEqual([s.blocks[0].key for s in self.b.stacks[-2:]], ["low", "battery"])
+        self.assertEqual([s.blocks[0].key for s in self.b.stacks], ["pickup", "low"])
+        self.d.rule_list.setCurrentRow(0)
         self.d.mode.setCurrentText("Live")
         self.d.save()
         self.assertIn("Add an action", self.d.feedback.text())
+        self.assertEqual(self.d.rule_list.currentRow(), 1)
         self.assertEqual(self.auto.mode, "Preview")
         self.assertEqual(self.auto.rules, before)
 
@@ -334,6 +422,7 @@ class CanvasTests(unittest.TestCase):
         self.d.mode.setCurrentText("Live")
         self.d.save()
         self.assertIsNotNone(self.auto.engine)
+        self.d.new_button.click()
         self.drag_step("low")
         self.d.stop_button.click()
         self.assertIsNone(self.auto.engine)

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Interactive controller artwork. Uses the interleaved layout of our bundled GLB."""
+from i18n import tr
 import ctypes
 import json
 from math import exp, hypot, radians, sin, cos, tan
@@ -81,13 +82,13 @@ def read_model(path):
     raw = Path(path).read_bytes()
     magic, version, size, length, kind = struct.unpack_from("<4sIIII", raw)
     if (magic, version, size, kind) != (b"glTF", 2, len(raw), 0x4E4F534A):
-        raise ValueError("Invalid controller artwork")
+        raise ValueError(tr("Invalid controller artwork"))
     gltf = json.loads(raw[20:20 + length])
     data = raw[28 + length:]
     vertices, indices = gltf["bufferViews"]
     split = indices["byteOffset"]
     if vertices["byteStride"] != 24 or split % 24 or split + indices["byteLength"] != len(data):
-        raise ValueError("Unexpected geometry layout")
+        raise ValueError(tr("Unexpected geometry layout"))
     groups = []
     for mesh in gltf["meshes"]:
         x, y, z = mesh["extras"]["pivot"]
@@ -97,7 +98,7 @@ def read_model(path):
             material = gltf["materials"][primitive["material"]]
             pbr = material["pbrMetallicRoughness"]
             if acc["componentType"] != 5125 or acc["byteOffset"] + acc["count"] * 4 > len(data) - split:
-                raise ValueError("Invalid mesh range")
+                raise ValueError(tr("Invalid mesh range"))
             draws.append((QVector3D(*pbr["baseColorFactor"][:3]), pbr["roughnessFactor"],
                           acc["count"], acc["byteOffset"]))
         groups.append((mesh["name"], QVector3D(x, -z, y) * 10, draws))
@@ -251,9 +252,12 @@ class ControllerView(QOpenGLWidget):
         self.ready = False
         self.state = self.anchor = None
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip("Drag to rotate · Wheel to zoom · Double-click to recenter")
+        self.retranslate()
         self.orient = Orientation()
         self.reset()
+
+    def retranslate(self):
+        self.setToolTip(tr("Drag to rotate · Wheel to zoom · Double-click to recenter"))
 
     def reset(self, *, keep_zoom=False):
         self.orient.reset()
@@ -273,7 +277,7 @@ class ControllerView(QOpenGLWidget):
             # PySide rejects the zero index-buffer offset in glDrawElements.
             proc = self.context().getProcAddress(b"glDrawElements")
             if not proc:
-                raise RuntimeError("Indexed drawing unavailable")
+                raise RuntimeError(tr("Indexed drawing unavailable"))
             signature = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
             self.draw = signature(None, ctypes.c_uint, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p)(int(proc))
             self.program = QOpenGLShaderProgram(self)
@@ -286,14 +290,14 @@ class ControllerView(QOpenGLWidget):
             self.loc = {k: self.program.uniformLocation(k) for k in ("camera","transform","intensity","contact","roughness","accent","base","eyeZ","grip")}
             self.vao = QOpenGLVertexArrayObject(self)
             if not self.vao.create():
-                raise RuntimeError("Vertex arrays unavailable")
+                raise RuntimeError(tr("Vertex arrays unavailable"))
             self.vao.bind()
             self.buffers = []
             for kind, data in [(QOpenGLBuffer.Type.VertexBuffer, vertices),
                                (QOpenGLBuffer.Type.IndexBuffer, indices)]:
                 buf = QOpenGLBuffer(kind)
                 if not buf.create() or not buf.bind():
-                    raise RuntimeError("GPU buffer unavailable")
+                    raise RuntimeError(tr("GPU buffer unavailable"))
                 buf.allocate(data, len(data))
                 self.buffers.append(buf)
             for i in (0, 1):

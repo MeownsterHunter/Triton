@@ -32,6 +32,8 @@ subprocess.run(
         "--add-data",
         "themes:themes",
         "--add-data",
+        "i18n:i18n",
+        "--add-data",
         "model:model",
         "--hidden-import",
         "controller_view",

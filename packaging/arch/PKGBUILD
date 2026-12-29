@@ -5,15 +5,32 @@ pkgrel=1
 pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
 arch=('any')
 url='https://github.com/MeownsterHunter/Triton'
-license=('GPL-3.0-only' 'CC-BY-NC-SA-4.0')
+license=('GPL-3.0-only' 'CC-BY-NC-SA-4.0' 'OFL-1.1')
 depends=('python' 'pyside6' 'udev')
 _raw="https://raw.githubusercontent.com/MeownsterHunter/Triton/8aad90cd07e1f8deb9f1e4381b236092766e1e46"
 source=(
     "${_raw}/Triton.py"
     "${_raw}/controller_view.py"
     "${_raw}/model/controller.glb"
+    "${_raw}/model/puck.png"
+    "${_raw}/model/puck-cable.png"
+    "${_raw}/model/puck-braid.png"
     "${_raw}/model/LICENSE.txt"
     "model-credits.md::${_raw}/model/README.md"
+    "${_raw}/i18n.py"
+    "${_raw}/i18n/en_JM.json"
+    "${_raw}/i18n/en_GB.json"
+    "${_raw}/i18n/en_AU.json"
+    "${_raw}/i18n/es.json"
+    "${_raw}/i18n/it.json"
+    "${_raw}/i18n/ja.json"
+    "${_raw}/i18n/zh_CN.json"
+    "${_raw}/i18n/ko.json"
+    "${_raw}/i18n/fr.json"
+    "${_raw}/i18n/ta.json"
+    "${_raw}/i18n/hi.json"
+    "${_raw}/i18n/fa.json"
+    "${_raw}/i18n/la.json"
     "${_raw}/automation_ui.py"
     "${_raw}/blocks.py"
     "${_raw}/desktop_runtime.py"
@@ -23,7 +40,14 @@ source=(
     "${_raw}/packaging/triton-monitor.png"
     "${_raw}/packaging/arch/70-triton-monitor.rules"
     "${_raw}/README.md"
+    "${_raw}/language_styles.py"
     "${_raw}/THIRD_PARTY.md"
+    "${_raw}/i18n/TritonEmoji.ttf"
+    "${_raw}/i18n/TritonSansEgyptianHieroglyphs.ttf"
+    "${_raw}/i18n/TritonSansSymbols.ttf"
+    "${_raw}/i18n/TritonSansSymbols2.ttf"
+    "${_raw}/i18n/TritonSansTamil.ttf"
+    "${_raw}/i18n/OFL.txt"
     "${_raw}/themes/Triton.png"
     "${_raw}/themes/Midnight.png"
     "${_raw}/themes/Orchid.png"
@@ -37,21 +61,45 @@ source=(
     "${_raw}/themes/Sand.png"
 )
 sha256sums=(
-    'ac99e20a4b0655d53815d3e4f563447e0a35c0e1b1626ed572a0fac0e87e5336'
-    '09053410e8cc3f98a83d722419a85cc601972f4260be825b01a23df8071f6bed'
+    '5151724f516251e8b4c09143c6414680fa75d45f073d5b5cab7370c9c1f1e0c7'
+    '9cb68016ffd961ae8c7776ffd83c3ce2958fbfdbb0946507cc3e9a81badda9c5'
     '3c32bbb82a295cd3de42e9b95c3bbdf95af63be37b3c117e73ff6953a8ad6d25'
+    '06c93801e21e42938db0add8e2b00cae66bbbe20b90a247f538181df9dd7256e'
+    '2cfee97245d94919da840d2b43c4d0a35931396bd478bcd425312601e7146b84'
+    '1c6b46ab7cd8ef1ab02de62a823514098442a6e486c93e7b7a613e1b1e6fb483'
     '19b225e1ca605d7145d29e58c67d91f8916bc63cb598518d05f98ac8ffdfd200'
-    '898dfdb11caaa54cd4f769a7a890847ec3503302fececae229f6c7f4de9a7838'
-    'c52c00f8f15ec6d8c93775ff82905434687c95b653ae12f957ad688811084760'
-    '1ee2360dc5f86455329227c806c0d5f10a1f3e061acdd0f6784ce152220ea45b'
-    'a36c4485df21f0c2786e7e7432a3e59fbd4f00b1668ca583b152efd145ebf45c'
-    '1690c8b35a7bf9272a526f06c1dd1a2c0c6aad6fd7c7cf28c8e838d7c29f2ef1'
-    'e4df3b3b61becb279f215cc5b57ad3a8443787305b385ed74b5e4e7f2a92d3c3'
+    'd3daf5b1b0260dbff2d3ba2602de393f5d7d89fa74323dc83b0882884ba9b6f7'
+    '814062d17359270d2c1868f6c42ae33c6c4a43eb981cdbebe0a904eded7d875a'
+    '14471372ce05c3ce94463346ab03e15a9b4d4ef79886116bc081d1e68cee18e3'
+    '14471372ce05c3ce94463346ab03e15a9b4d4ef79886116bc081d1e68cee18e3'
+    '14471372ce05c3ce94463346ab03e15a9b4d4ef79886116bc081d1e68cee18e3'
+    '5541cdfc4138e46de29bb94e485a6bb450fff7043dabf715d61557d10857ab59'
+    'cdbd2b8d57fb585650c596d7c007fca436f62acf9879ec4127c22ec3eb0dc182'
+    'b05cbe56c1f41cc864e26fda012a5b9a7ca08e1b43d29e3bf56dddf758742274'
+    'e007f9621fe62999f9e2d368a9b9c1ab28e7014889aee4fe1e9022d8221e5f06'
+    '303d21636bd944dc890851beb94e5d6cd366d8cb1272a21b2bfc1225fd114a5d'
+    'e7dca0b6ce77d446001e6b1b03e6b1ff3728e1b8ae0f3d7fb97fe8bb02c651bb'
+    'afefc8815b4062d820c892f53e7b8cdfa7b461c9ffbd4c9d68ca437eb55941a1'
+    '8b99e2c516e73ece549d863ae86938f9e36119dbd97bc897538061c6982aafdb'
+    '9dc81961da39447dc373a9a1d615236d5b9739dcf628ef7007c3143f0c3b63ae'
+    '60a18cdf35469f4c92a1da1e1367059dfd8f540d6608ffa931e9f14a3ef5c080'
+    '12dbde64eea27e95358ab4f25b6a29469b4eb306b2587011304c98edc4a2b54c'
+    '064da951ab5032cf649cf77a7be2c2d0b044ae16526c51b39bd20475d398587f'
+    '7e10ac7e2a083c5c7843fc0f90c223a399095ac65afe245ed6cecec2d97a4699'
+    '2b23ca7be78447383c7730e61041cddb7c9b676718855dd758d355a74c7df7b8'
+    'a339d049ac80bcc1aa73c261615deb520f283b681b1d05e56777976b758d1a2b'
     '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
     'e7b6bb0f87edb92d3338e94a5c6db62bcb7acc329efbc1f22edc3be811b1d1f3'
     '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
-    'a22422a5ee5ad52c86bbe33127bc940a426846b0221876b115b663ca5264727f'
-    '35326677a465f98c078ba6752343d0764bbf4f23d82d55be9076f59d6afea2a0'
+    '290e61e26256f19a47080494efc8c94572b94ab84773ddec099d3e8f7032b054'
+    '6cd167b4f86465e1c3d6502049b5c726515b71918401a1807a0427a1107d69f9'
+    '91d196194e29c314c684872d993d7c72d562399fbcaac033752f4325e057e8c7'
+    '4c6da030663f8e4ba4a1b81c38fe7074180019147ddd2b908e6913c991520cca'
+    '3f47a48a692b398754a59806acec372a7c0655bd1e3a8c56c401ab9fa483c8bf'
+    '58446f4f3e6013d49dd659c7e5e1f01c243c83c6f233f7b5145d724b76b449d2'
+    '8ef79a7814fcf326d52e99acb8a9141720683b6bc41beeca48fc5606b2eded49'
+    '913a274e68de8f419ccf5a1069f7c3b094ee45b8694c1ab05e3f5ae91072cbf4'
+    '8298cee27d0f766f6d4775ee15c516a23eeb646d9d2d75373215ca5f2458eb7b'
     'c647281455a2cc6561107d0ce376aea2e8c1c58a24bfece64de1d508f4cdd0c7'
     '0f53913921a0221262f6f7c6a7d870b26e4a96c067c29ed1496e59b1015bfb04'
     '6a846f70a5911805ccd3cfc28f2e4621e7741c5adac18b7635042a37c5c2701d'
@@ -66,7 +114,8 @@ sha256sums=(
 )
 
 prepare() {
-    mkdir -p themes
+    mkdir -p themes i18n
+    cp -- *.json *.ttf OFL.txt i18n/
     cp -- Triton.png Midnight.png Orchid.png Ember.png Evergreen.png Glacier.png Cherry.png Graphite.png Neon.png Daylight.png Sand.png themes/
 }
 
@@ -75,8 +124,9 @@ check() {
 }
 
 package() {
-    install -Dm644 -t "$pkgdir/usr/share/$pkgname" automation_ui.py blocks.py desktop_runtime.py hypr_actions.py triton_automation.py controller_view.py
-    install -Dm644 -t "$pkgdir/usr/share/$pkgname/model" controller.glb LICENSE.txt
+    install -Dm644 -t "$pkgdir/usr/share/$pkgname" language_styles.py i18n.py automation_ui.py blocks.py desktop_runtime.py hypr_actions.py triton_automation.py controller_view.py
+    install -Dm644 -t "$pkgdir/usr/share/$pkgname/i18n" i18n/*.json i18n/*.ttf i18n/OFL.txt
+    install -Dm644 -t "$pkgdir/usr/share/$pkgname/model" controller.glb puck.png puck-cable.png puck-braid.png LICENSE.txt
     install -Dm644 model-credits.md "$pkgdir/usr/share/$pkgname/model/README.md"
     install -Dm644 -t "$pkgdir/usr/share/$pkgname/themes" themes/*.png
     install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md THIRD_PARTY.md

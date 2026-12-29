@@ -1,31 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Opt-in automation rules. Hardware reports stay in the monitor."""
+from i18n import mark, tr
 from dataclasses import asdict, dataclass, field
 import json
 from pathlib import Path
 
 EVENTS = {
-    "pickup": "Pickup · either grip",
-    "dock": "Docked with power",
-    "low": "Battery",
-    "lost": "Controller disconnected",
-    "chord": "Hold two buttons",
+    "pickup": mark("Pickup · either grip"),
+    "dock": mark("Docked with power"),
+    "low": mark("Battery"),
+    "lost": mark("Controller disconnected"),
+    "chord": mark("Hold two buttons"),
 }
 ACTIONS = {
-    "notify": "Notify me",
-    "steam": "Open Steam Big Picture",
-    "display": "Wake display",
-    "wake": "Wake display and open Big Picture",
-    "show": "Show Triton",
-    "launch": "Launch application",
-    "workspace": "Focus Hyprland workspace",
+    "notify": mark("Notify me"),
+    "steam": mark("Open Steam Big Picture"),
+    "display": mark("Wake display"),
+    "wake": mark("Wake display and open Big Picture"),
+    "show": mark("Show Triton"),
+    "launch": mark("Launch application"),
+    "workspace": mark("Focus Hyprland workspace"),
 }
 BUTTONS = dict(A=0, B=1, X=2, Y=3, Menu=6, R4=7, R5=8, RB=9, View=14, L4=17, L5=18, LB=19)
 LEFT, RIGHT = 1 << 29, 1 << 28
-GRIPS = {"either": "Either grip", "both": "Both grips", "left": "Left grip",
-         "right": "Right grip", "any": "No grip required"}
-SOURCES = {"all": "Any connection", "puck": "Any Puck slot", "usb": "USB-C",
-           **{str(n): f"Puck slot {n}" for n in range(1, 5)}}
+GRIPS = {"either": mark("Either grip"), "both": mark("Both grips"), "left": mark("Left grip"),
+         "right": mark("Right grip"), "any": mark("No grip required")}
+SOURCES = {"all": mark("Any connection"), "puck": mark("Any Puck slot"), "usb": "USB-C",
+           **{str(n): mark("Puck slot {slot}") for n in range(1, 5)}}
 
 
 @dataclass(frozen=True)
@@ -36,21 +37,21 @@ class Action:
 
     def __post_init__(self):
         if self.action not in ACTIONS:
-            raise ValueError("Unknown action")
+            raise ValueError(tr("Unknown action"))
         if type(self.workspace) is not int or not 1 <= self.workspace <= 99:
-            raise ValueError("Invalid workspace")
+            raise ValueError(tr("Invalid workspace"))
         if not isinstance(self.path, str) or "\0" in self.path:
-            raise ValueError("Invalid program path")
+            raise ValueError(tr("Invalid program path"))
         if self.action == "launch" and not Path(self.path).is_absolute():
-            raise ValueError("Choose an executable file")
+            raise ValueError(tr("Choose an executable file"))
 
     @property
     def target(self):
         if self.action == "launch":
             return Path(self.path).name
         if self.action == "workspace":
-            return f"Workspace {self.workspace}"
-        return ACTIONS[self.action]
+            return tr("Workspace {workspace}", workspace=self.workspace)
+        return tr(ACTIONS[self.action])
 
 
 @dataclass(frozen=True)
@@ -75,33 +76,37 @@ class Rule:
     rising: bool = False
     # A shared trigger is a layout choice. Matching and duplicate checks use the actual steps.
     branch_group: int = field(default=0, compare=False)
+    name: str = field(default="", compare=False)
 
     def __post_init__(self):
+        if (not isinstance(self.name, str) or len(self.name) > 64
+                or any(not ch.isprintable() and ch not in "\u200c\u200d" for ch in self.name)):
+            raise ValueError(tr("Use a single line of up to 64 characters for the rule name"))
         if type(self.branch_group) is not int or not 0 <= self.branch_group <= 100:
-            raise ValueError("Invalid branch group")
+            raise ValueError(tr("Invalid branch group"))
         if self.event not in EVENTS or self.source not in SOURCES or self.grip not in GRIPS:
-            raise ValueError("Unknown event, connection or grip")
+            raise ValueError(tr("Unknown event, connection or grip"))
         if type(self.rising) is not bool or (self.rising and self.event != "low"):
-            raise ValueError("Only a Battery trigger can use a rising threshold")
+            raise ValueError(tr("Only a Battery trigger can use a rising threshold"))
         if self.minimum and self.event in ("low", "lost"):
-            raise ValueError("The minimum battery condition requires pickup, dock or button events")
+            raise ValueError(tr("The minimum battery condition requires pickup, dock or button events"))
         if self.event in ("pickup", "dock") and self.source == "usb":
-            raise ValueError("Dock events require a Puck")
+            raise ValueError(tr("Dock events require a Puck"))
         if type(self.enabled) is not bool:
-            raise ValueError("Enabled must be true or false")
+            raise ValueError(tr("Enabled must be true or false"))
         if self.first not in BUTTONS or self.second not in BUTTONS or self.first == self.second:
-            raise ValueError("Choose two different buttons")
+            raise ValueError(tr("Choose two different buttons"))
         for field, (lo, hi) in LIMITS.items():
             if field == "value":
                 lo, hi = battery_limits(self.rising)
             v = getattr(self, field)
             if type(v) is not int or not lo <= v <= hi:
-                raise ValueError(f"{field} must be an integer from {lo} to {hi}")
+                raise ValueError(tr("{field} must be an integer from {lo} to {hi}", field=field, lo=lo, hi=hi))
         actions = self.actions
         if len(actions) > 8 or not all(isinstance(a, Action) for a in actions):
-            raise ValueError("Use one to eight actions")
+            raise ValueError(tr("Use one to eight actions"))
         if len(set(actions)) != len(actions):
-            raise ValueError("Remove duplicate actions")
+            raise ValueError(tr("Remove duplicate actions"))
 
     @property
     def actions(self):
@@ -110,12 +115,12 @@ class Rule:
     @property
     def trigger(self):
         if self.event == "chord":
-            return f"Hold {self.first} + {self.second} for {self.hold_ms/1000:g} s"
+            return tr("Hold {first} + {second} for {seconds:g} s", first=self.first, second=self.second, seconds=self.hold_ms/1000)
         if self.event == "low":
             return battery_title(self.value, self.rising)
         if self.event == "pickup":
-            return "Pickup · " + GRIPS[self.grip].lower()
-        return EVENTS[self.event]
+            return tr("Pickup · {grip}", grip=tr(GRIPS[self.grip]).lower())
+        return tr(EVENTS[self.event])
 
     @property
     def target(self):
@@ -135,12 +140,15 @@ def battery_limits(rising):
 
 
 def battery_title(value, rising):
-    return f"Battery {'rises' if rising else 'falls'} to {value}%"
+    return (tr("Battery rises to {value}%", value=value) if rising else
+            tr("Battery falls to {value}%", value=value))
 
 
 def encode(mode, rules):
     rows = [asdict(rule) for rule in rules]
     for row in rows:
+        if not row["name"]:
+            del row["name"]
         if not row["branch_group"]:
             del row["branch_group"]
         if not row["rising"]:
@@ -155,9 +163,9 @@ def validate_groups(rules):
             continue
         fields = {"pickup": ("dock_ms", "settle_ms", "window_ms"),
                   "chord": ("first",), "low": ("value", "rising")}.get(rule.event, ())
-        signature = (rule.event, rule.enabled, rule.cooldown_ms, *(getattr(rule, f) for f in fields))
+        signature = (rule.name, rule.event, rule.enabled, rule.cooldown_ms, *(getattr(rule, f) for f in fields))
         if groups.setdefault(rule.branch_group, signature) != signature:
-            raise ValueError("Branches must share the same trigger settings.")
+            raise ValueError(tr("Branches must share the same trigger settings."))
 
 
 def decode(raw):
@@ -168,7 +176,7 @@ def decode(raw):
             rules = []
             for row in rows:
                 if not isinstance(row, dict):
-                    raise ValueError("Invalid rule")
+                    raise ValueError(tr("Invalid rule"))
                 row["then"] = tuple(Action(**a) for a in row.get("then", []))
                 rules.append(Rule(**row))
             validate_groups(rules)
@@ -183,6 +191,8 @@ def export_rules(rules):
     records = []
     for rule in rules:
         row = dict(event=rule.event, source=rule.source, enabled=rule.enabled, cooldown_ms=rule.cooldown_ms)
+        if rule.name:
+            row["name"] = rule.name
         if rule.branch_group:
             row["branch_group"] = rule.branch_group
         if rule.minimum:
@@ -210,29 +220,29 @@ def import_rules(raw, choose_program=None):
     if (not isinstance(doc, dict) or set(doc) != {"version", "rules"}
             or type(doc["version"]) is not int or doc["version"] != 1
             or not isinstance(doc["rules"], list) or not 1 <= len(doc["rules"]) <= 100):
-        raise ValueError("Expected a version 1 file with 1–100 rules")
+        raise ValueError(tr("Expected a version 1 file with 1–100 rules"))
     rules = []
     for row in doc["rules"]:
         if not isinstance(row, dict) or not {"event", "actions"} <= row.keys():
-            raise ValueError("Each rule requires an event and actions")
+            raise ValueError(tr("Each rule requires an event and actions"))
         steps = row.pop("actions")
         if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
-            raise ValueError("Use one to eight actions")
+            raise ValueError(tr("Use one to eight actions"))
         if set(row) & {"path", "workspace", "action", "then"}:
-            raise ValueError("Place actions in the actions list")
+            raise ValueError(tr("Place actions in the actions list"))
         actions = []
         for item in steps:
             if not isinstance(item, dict) or not set(item) <= {"action", "workspace"}:
-                raise ValueError("Only built-in actions are allowed. Choose local apps on import.")
+                raise ValueError(tr("Only built-in actions are allowed. Choose local apps on import."))
             if item.get("action") == "launch":
                 if not choose_program:
-                    raise ValueError("Choose an executable locally")
+                    raise ValueError(tr("Choose an executable locally"))
                 item["path"] = choose_program()
             actions.append(Action(**item))
         rules.append(Rule(**row, **asdict(actions[0]), then=tuple(actions[1:])))
     validate_groups(rules)
     if len(set(rules)) != len(rules):
-        raise ValueError("Duplicate rules")
+        raise ValueError(tr("Duplicate rules"))
     return rules
 
 
@@ -349,9 +359,15 @@ class Engine:
                 if not rule.minimum or (reading.battery is not None and reading.battery >= rule.minimum):
                     fired.append(rule)
                     self.matched.setdefault(rule, source)
-        # Multiple slots can disappear together when one receiver is unplugged.
+        if not fired:
+            return []
+        # Dispatch simultaneous matches once each, in the order shown in the editor.
         result = []
-        for rule in dict.fromkeys(fired):
+        matches = set(fired)
+        for rule in self.rules:
+            if rule not in matches:
+                continue
+            matches.remove(rule)
             if now >= self.cooldown.get(rule, 0):
                 self.cooldown[rule] = now + rule.cooldown_ms / 1000
                 result.append(rule)
