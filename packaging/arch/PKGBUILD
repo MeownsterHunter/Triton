@@ -1,6 +1,6 @@
 # Maintainer: MeownsterHunter
 pkgname=triton-monitor
-pkgver=0.1.4alpha15
+pkgver=0.1.4
 pkgrel=1
 pkgdesc='Monitor Valve Steam Controller inputs, motion, power and Puck signal'
 arch=('any')
@@ -61,7 +61,7 @@ source=(
     "${_raw}/themes/Sand.png"
 )
 sha256sums=(
-    '5151724f516251e8b4c09143c6414680fa75d45f073d5b5cab7370c9c1f1e0c7'
+    '665a3d2978164cafd94087f33376cd8f650cdc61208a60b68615f95e26784184'
     '9cb68016ffd961ae8c7776ffd83c3ce2958fbfdbb0946507cc3e9a81badda9c5'
     '3c32bbb82a295cd3de42e9b95c3bbdf95af63be37b3c117e73ff6953a8ad6d25'
     '06c93801e21e42938db0add8e2b00cae66bbbe20b90a247f538181df9dd7256e'
@@ -91,7 +91,7 @@ sha256sums=(
     '105b7fc5603163182d1f8af39af10b857d2e54bf650c8d6ef4b45301e674a232'
     'e7b6bb0f87edb92d3338e94a5c6db62bcb7acc329efbc1f22edc3be811b1d1f3'
     '3d53ba9b74e4d419545b780f1a762651c62e1bb9846f93c2b6cfd0fbbc785e31'
-    '290e61e26256f19a47080494efc8c94572b94ab84773ddec099d3e8f7032b054'
+    'b5ccf991c2ef3cd874ed00dbfca3edc495475349fb380d11defc36c84cb5a4fc'
     '6cd167b4f86465e1c3d6502049b5c726515b71918401a1807a0427a1107d69f9'
     '91d196194e29c314c684872d993d7c72d562399fbcaac033752f4325e057e8c7'
     '4c6da030663f8e4ba4a1b81c38fe7074180019147ddd2b908e6913c991520cca'

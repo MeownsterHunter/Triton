@@ -10,13 +10,13 @@ Triton shows live input, battery status and wireless signal strength for the 202
 
 ## Install
 
-Download your package and `SHA256SUMS` from the [same release](https://github.com/MeownsterHunter/Triton/releases/latest). Builds are unsigned. The installer, tray, 3D view and automation features described below are on the `dev` branch and are not included in v0.1.3. Run the commands below in your download folder.
+Download your package and `SHA256SUMS` from the [same release](https://github.com/MeownsterHunter/Triton/releases/latest). Builds are unsigned. Run the commands below in your download folder.
 
 ### Arch Linux
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS &&
-  sudo pacman -U ./triton-monitor-0.1.3-1-any.pkg.tar.zst
+  sudo pacman -U ./triton-monitor-0.1.4-1-any.pkg.tar.zst
 ```
 
 Reconnect the Puck or USB-C cable so the new udev rules take effect. Open Triton from the app menu or run `triton-monitor` as your regular user.
@@ -25,19 +25,22 @@ Reconnect the Puck or USB-C cable so the new udev rules take effect. Open Triton
 
 Windows support is experimental. Only the Arch build has been tested with a physical controller.
 
+Choose the setup wizard or the portable ZIP. In PowerShell, run the command for your download and compare the result with its entry in `SHA256SUMS`. Windows may warn about an unknown publisher.
+
+```powershell
+# Setup wizard
+Get-FileHash .\Triton-0.1.4-windows-x86_64-setup.exe -Algorithm SHA256
+# Portable ZIP
+Get-FileHash .\Triton-0.1.4-windows-x86_64.zip -Algorithm SHA256
+```
+
+If the hash matches, run the installer or extract the ZIP.
+
 The setup wizard installs Triton for your Windows account and adds a Start menu entry. **Start at sign-in** is optional. Choose which actions live controller rules can perform. New installations start with all four permissions off. You can allow display wake, Steam Big Picture, launching selected applications, and notifications or bringing Triton forward independently. Triton can switch numbered workspaces on Hyprland. It does not yet switch Windows virtual desktops, so **Focus workspace** appears grayed out on Windows.
 
 Right-click the tray icon and choose **Automation permissions** to review your choices. The same controls are in **Automation → File**. A denied permission blocks the entire rule from going live. Changing permissions while Live switches the engine to Preview. Review the rules before applying Live again. Imports cannot grant permissions. Quit Triton before updating or uninstalling. Uninstall removes startup and action permissions and keeps your saved rules.
 
-For the portable ZIP, choose a permanent folder before enabling startup. If you move it, turn startup off and back on from the new location.
-
-Run this in PowerShell and compare the hash with the ZIP entry in `SHA256SUMS`.
-
-```powershell
-Get-FileHash .\Triton-0.1.3-windows-x86_64.zip -Algorithm SHA256
-```
-
-If the hashes match, choose **Extract All** and run `Triton\Triton.exe`. Keep the `_internal` folder beside the executable. Windows may warn about an unknown publisher.
+For the portable ZIP, choose **Extract All** and run `Triton\Triton.exe`. Keep the `_internal` folder beside the executable. Choose a permanent folder before enabling startup. If you move it, turn startup off and back on from the new location.
 
 ## Controls and charts
 
