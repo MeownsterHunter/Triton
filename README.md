@@ -94,6 +94,14 @@ Drag a step to move it and everything below it. Shift-drag moves just one condit
 
 **Apply** (`Ctrl+S`) saves complete rules and their positions in your local profile. Closing the editor keeps unfinished edits until Triton quits. **File → Revert to saved rules** restores the last applied version. Rules work in the tray. Pausing Triton pauses the engine.
 
+### Branches
+
+Select a trigger and click **Add branch**. The existing steps move to the first path. Drag conditions and actions below the new path. The dots and arrows show the order of steps. Every matching path runs, so two branches can fire together.
+
+For example, start with **Button combo** and set the buttons to `L4` and `A`. Add **Steam Big Picture**, then click **Add branch**. Select `B` as the second button on the new path and drag **Show Triton** below it. Now `L4 + A` opens Big Picture and `L4 + B` brings up Triton. Change `L4` once at the top to update both combos.
+
+All branches share the trigger’s enabled setting and cooldown duration. Each path tracks its own cooldown. Each combo can have a different hold time. Select a path and click **Simulate branch** to follow it without sending commands. **Delete branch** removes that path. Deleting the trigger removes all its branches.
+
 ### Triggers
 
 - **Lift from Puck** requires powered dock contact. Set the minimum dock time, the delay after removal and how long to wait for fresh grip data. Choose either grip, both, the left, the right or no grip requirement. Left and right also accept both hands. Redocking cancels a pending pickup.
@@ -132,7 +140,7 @@ For example, this rule watches the second Puck slot and brings up Triton when th
 }
 ```
 
-Each rule requires an `event` and an `actions` array. Optional fields include `enabled`, `source` (`all`, `usb`, `puck`, or `1` through `4` as strings) and `cooldown_ms`. Event IDs are `pickup`, `dock`, `low`, `lost` and `chord`. Pickup grip choices are `left`, `right`, `either`, `both` and `any` (no grip required). For pickup, dock or button events, set `minimum` to require a battery percentage from 1 to 100. For **Battery** (event ID `low`), set `value` to the percentage. Add `"rising": true` to trigger on increasing charge. Existing rules trigger on falling charge. For a chord, set `first`, `second` and `hold_ms`. The action IDs are `notify`, `display`, `steam`, `wake` (combined), `show`, `launch` and `workspace`. For a workspace action include an integer `workspace` from 1 to 99.
+Each rule requires an `event` and an `actions` array. Rules with the same nonzero `branch_group` (1–100) share a trigger in the editor. Each path includes its full trigger settings and actions. Optional fields include `enabled`, `source` (`all`, `usb`, `puck`, or `1` through `4` as strings) and `cooldown_ms`. Event IDs are `pickup`, `dock`, `low`, `lost` and `chord`. Pickup grip choices are `left`, `right`, `either`, `both` and `any` (no grip required). For pickup, dock or button events, set `minimum` to require a battery percentage from 1 to 100. For **Battery** (event ID `low`), set `value` to the percentage. Add `"rising": true` to trigger on increasing charge. Existing rules trigger on falling charge. For a chord, set `first`, `second` and `hold_ms`. The action IDs are `notify`, `display`, `steam`, `wake` (combined), `show`, `launch` and `workspace`. For a workspace action include an integer `workspace` from 1 to 99.
 
 ## Dock status
 

@@ -1,22 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Draggable visual programs for Triton automation rules."""
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from triton_automation import ACTIONS, EVENTS, GRIPS, SOURCES, Action, Rule, battery_title
+from triton_automation import ACTIONS, BUTTONS, EVENTS, GRIPS, SOURCES, Action, Rule, battery_title
 
 CONDITIONS = {"grip": "Grip contact", "source": "Connection", "battery": "Battery level"}
-LABELS = {**EVENTS, **CONDITIONS, **ACTIONS, "pickup": "Lift from Puck", "dock": "Dock with power",
+LABELS = {"with": "Combo branch", "branch": "Branch", **EVENTS, **CONDITIONS, **ACTIONS, "pickup": "Lift from Puck", "dock": "Dock with power",
           "lost": "Disconnect", "chord": "Button combo", "workspace": "Focus workspace",
           "steam": "Steam Big Picture", "wake": "Wake + Big Picture"}
 GROUPS = [("Triggers", EVENTS, "left"), ("Conditions", CONDITIONS, "right"),
           ("Actions", ACTIONS, "third")]
 WIDTH, HEIGHT = 254, 49
+GAP, FORK = 24, 40
 CENTER = Qt.AlignmentFlag.AlignCenter
 LEFT = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
 
@@ -37,6 +38,10 @@ class Block:
             return f"Battery ≥ {v.get('minimum', 20)}%"
         if k == "low":
             return battery_title(v.get("value", 15), v.get("rising", False))
+        if k == "with":
+            return f"+ {v['second']}  ·  {v['hold_ms'] / 1000:g} s"
+        if k == "chord" and v.get("shared"):
+            return f"Hold {v.get('first', 'L4')}"
         if k == "chord":
             return f"{v.get('first', 'L4')} + {v.get('second', 'R4')} held"
         if k == "workspace":
@@ -71,6 +76,47 @@ def check_order(blocks):
 class Stack:
     pos: QPointF
     blocks: list[Block]
+    branches: list["Stack"] = field(default_factory=list)
+
+    def split(self):
+        head = self.blocks[0]
+        if head.key == "chord":
+            head.values["shared"] = True
+            marker = Block("with", {"second": head.values.pop("second", "R4"),
+                                    "hold_ms": head.values.pop("hold_ms", 600)})
+        else:
+            marker = Block("branch")
+        self.branches = [Stack(QPointF(), [marker, *self.blocks[1:]])]
+        del self.blocks[1:]
+
+    def path(self, lane, blocks=None):
+        head = deepcopy(self.blocks[0])
+        head.values.pop("shared", None)
+        parts = lane.blocks if blocks is None else blocks
+        if parts[0].key == "with":
+            head.values.update(parts[0].values)
+        return [head, *parts[1:]]
+
+    def remove_branch(self, lane):
+        self.branches.remove(lane)
+        if len(self.branches) == 1:
+            self.blocks = self.path(self.branches.pop())
+
+    def layout(self):
+        width = max(1, len(self.branches)) * (WIDTH + GAP) - GAP
+        height = HEIGHT * len(self.blocks)
+        left = self.pos.x() - (width - WIDTH) / 2
+        if self.branches:
+            for i, lane in enumerate(self.branches):
+                lane.pos = QPointF(left + i * (WIDTH + GAP), self.pos.y() + height + FORK)
+            height += FORK + HEIGHT * max(len(lane.blocks) for lane in self.branches)
+        return QRectF(left, self.pos.y(), width, height)
+
+    def compile_path(self, lane, group=0):
+        if lane is self:
+            return self.compile()
+        rule = Stack(self.pos, self.path(lane)).compile()
+        return replace(rule, branch_group=group)
 
     @classmethod
     def from_rule(cls, rule, pos):
@@ -93,6 +139,8 @@ class Stack:
         return cls(pos, parts)
 
     def compile(self):
+        if self.branches:
+            raise ValueError("Select a branch to simulate its actions.")
         if not self.blocks or self.blocks[0].key not in EVENTS:
             raise ValueError("Connect each step to a trigger or remove it.")
         if not check_order(self.blocks):
@@ -118,6 +166,8 @@ class Stack:
 
 
 def color_for(key, theme):
+    if key in ("with", "branch"):
+        return theme.right
     return next(getattr(theme, attr) for _, group, attr in GROUPS if key in group)
 
 
@@ -160,7 +210,10 @@ def glyph(p, key, center, color):
         p.drawEllipse(QPointF(10, 15), 1.3, 1.3)
         if key == "lost":
             line((2, 2), (18, 18))
-    elif key == "chord":
+    elif key == "branch":
+        line((10, 2), (10, 9), (4, 9), (4, 16))
+        line((10, 9), (16, 9), (16, 16))
+    elif key in ("chord", "with"):
         for x, y in ((5.5, 13), (14.5, 7)):
             p.drawEllipse(QPointF(x, y), 4, 4)
     elif key in ("grip", "steam"):
@@ -196,10 +249,12 @@ def glyph(p, key, center, color):
     p.restore()
 
 
-def paint_step(p, theme, block, index, total, selected, running, unavailable):
+def paint_step(p, theme, block, index, total, selected, running, unavailable, fork=False, filtered=False):
     key = block.key
     accent = theme.green if running else color_for(key, theme)
     stage = "WHEN" if key in EVENTS else "IF" if key in CONDITIONS else "THEN"
+    if key in ("branch", "with"):
+        stage = "BRANCH" if key == "branch" else "WITH"
     if unavailable:
         stage += "   /   UNAVAILABLE"
         accent = theme.dim
@@ -213,22 +268,37 @@ def paint_step(p, theme, block, index, total, selected, running, unavailable):
     elif index:
         p.setPen(QColor(theme.edge))
         p.drawLine(45, 0, WIDTH-12, 0)
-    p.setPen(QPen(QColor(theme.control_edge), 1.5))
+    # Connect the center of each node to the next with a single directional rail.
+    rail = QColor(theme.green if running else theme.soft)
+    rail.setAlpha(195)
+    p.setPen(QPen(rail, 1.6))
+    if key in ("branch", "with"):
+        p.drawLine(QPointF(21, 0), QPointF(21, mid-5))
     if index:
-        p.drawLine(QPointF(22, 0), QPointF(22, mid-14))
-    if index+1 < total:
-        p.drawLine(QPointF(22, mid+14), QPointF(22, HEIGHT))
-    glyph(p, key, QPointF(22, mid), accent)
+        p.drawLine(QPointF(21, 0), QPointF(21, mid-5))
+        p.drawPolyline([QPointF(17, 4), QPointF(21, 8), QPointF(25, 4)])
+    if index+1 < total or fork:
+        p.drawLine(QPointF(21, mid+5), QPointF(21, HEIGHT))
+    p.setBrush(QColor(accent))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(QPointF(21, mid), 5, 5)
+    if running or selected:
+        p.setPen(QPen(QColor(accent), 1.3))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(21, mid), 8, 8)
+    glyph(p, key, QPointF(WIDTH-22, mid), accent)
     p.setPen(QColor(accent))
     p.setFont(font(10))
-    p.drawText(QRectF(45, 6, 174, 15), LEFT, stage)
+    p.drawText(QRectF(40, 6, WIDTH-76, 15), LEFT, stage)
     p.setPen(QColor(theme.dim if unavailable else theme.text))
     p.setFont(font(14))
-    p.drawText(QRectF(45, 20, WIDTH-58, 21), LEFT,
-               p.fontMetrics().elidedText(block.title, Qt.TextElideMode.ElideRight, WIDTH-58))
-    p.setFont(font(10))
-    p.setPen(QColor(accent if running else theme.dim))
-    p.drawText(QRectF(WIDTH-34, 6, 27, 15), CENTER, "▶" if running else f"{index+1:02}")
+    title = block.title
+    if key == "branch":
+        title = "Match filters" if filtered else "Every match"
+        if total == 1:
+            title = "Drop steps below"
+    p.drawText(QRectF(40, 20, WIDTH-78, 21), LEFT,
+               p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, WIDTH-78))
 
 
 class Palette(QWidget):
@@ -368,6 +438,8 @@ class Board(QWidget):
         if src and not self.dragging and not self.press:
             dst.append(self.snapshot())
             self.stacks = src.pop()
+            if self.fitted:
+                self.fit()
             self.select(None)
             self.changed.emit()
 
@@ -378,31 +450,89 @@ class Board(QWidget):
 
     def load(self, rules, positions=()):
         self.stacks.clear()
-        for i, rule in enumerate(rules):
-            point = QPointF(*positions[i]) if i < len(positions) else self.free_pos()
-            self.stacks.append(Stack.from_rule(rule, point))
+        self.append_rules(rules, positions)
         self.select((self.stacks[0], 0) if self.stacks else None)
 
-    def make_room(self, stack, delta):
-        # Keep adjacent stacks accessible as a column grows.
-        bottom = stack.pos.y() + HEIGHT * len(stack.blocks)
-        other = sorted((s for s in self.stacks if s is not stack
-                        and s.pos.y() > stack.pos.y()
-                        and abs(s.pos.x() - stack.pos.x()) < WIDTH), key=lambda s: s.pos.y())
-        for s in other:
-            if s.pos.y() >= bottom + 24:
-                break
-            s.pos += QPointF(0, delta)
-            bottom = s.pos.y() + HEIGHT * len(s.blocks)
+    def append_rules(self, rules, positions=()):
+        groups = {}
+        for i, rule in enumerate(rules):
+            point = QPointF(*positions[i]) if i < len(positions) else self.free_pos()
+            stack = Stack.from_rule(rule, point)
+            if rule.branch_group:
+                stack.split()
+                root = groups.get(rule.branch_group)
+                if root is not None:
+                    if root.blocks != stack.blocks:
+                        raise ValueError("Branches must share the same trigger settings.")
+                    root.branches.extend(stack.branches)
+                    root.layout()
+                    continue
+                groups[rule.branch_group] = stack
+            self.stacks.append(stack)
+        for root in groups.values():
+            if len(root.branches) == 1:
+                root.blocks = root.path(root.branches.pop())
+
+    def root(self, stack):
+        return next((s for s in self.stacks if stack in s.branches), stack)
+
+    def parts(self, stack):
+        stack.layout()
+        return [stack, *stack.branches]
+
+    def add_branch(self):
+        if not self.selected or self.dragging or self.press:
+            return
+        root = self.root(self.selected[0])
+        if root.blocks[0].key not in EVENTS:
+            return
+        head = root.blocks[0]
+        if head.key == "chord":
+            used = {head.values.get("first", "L4")}
+            if not root.branches:
+                used.add(head.values.get("second", "R4"))
+            used.update(lane.blocks[0].values["second"] for lane in root.branches)
+            second = next((key for key in BUTTONS if key not in used), None)
+            if second is None:
+                self.message.emit("Every second button already has a branch.")
+                return
+            marker = Block("with", {"second": second, "hold_ms": head.values.get("hold_ms", 600)})
+        else:
+            marker = Block("branch")
+        self.record()
+        if not root.branches:
+            root.split()
+        lane = Stack(QPointF(), [marker])
+        root.branches.append(lane)
+        self.make_room(root)
+        self.select((lane, 0))
+        self.fit()
+        self.changed.emit()
+        self.message.emit("Drag an action below the new branch. Every matching branch runs.")
+
+    def make_room(self, stack):
+        root = self.root(stack)
+        placed = [root.layout()]
+        for other in sorted(self.stacks, key=lambda s: s.pos.y()):
+            if other is root:
+                continue
+            rect = other.layout()
+            for box in sorted(placed, key=lambda b: b.bottom()):
+                if box.adjusted(-12, -12, 12, 12).intersects(rect):
+                    other.pos += QPointF(0, box.bottom() + 24 - rect.top())
+                    rect = other.layout()
+            placed.append(rect)
 
     def free_pos(self):
         columns = max(1, int((self.width()/self.scale-20)//(WIDTH+32)))
-        heights = [48.] * columns
-        for stack in self.stacks:
-            col = min(columns-1, max(0, int(stack.pos.x()//(WIDTH+32))))
-            heights[col] = max(heights[col], stack.pos.y()+HEIGHT*len(stack.blocks)+58)
-        index = heights.index(min(heights))
-        return QPointF(34+index*(WIDTH+32), heights[index])
+        boxes = [s.layout() for s in self.stacks]
+        options = []
+        for i in range(columns):
+            x = 34+i*(WIDTH+32)
+            y = max([48.] + [r.bottom()+58 for r in boxes if r.left() < x+WIDTH and r.right() > x])
+            options.append((y,x))
+        y,x = min(options)
+        return QPointF(x,y)
 
     def reveal(self, stack, idx):
         xy = (stack.pos+QPointF(0, idx*HEIGHT))*self.scale+self.offset
@@ -415,7 +545,12 @@ class Board(QWidget):
             return
         self.record()
         stack, i = self.selected
-        if i == 0 and stack.blocks[0].key in EVENTS or len(stack.blocks)==1:
+        root = self.root(stack)
+        if stack is not root and i == 0:
+            root.remove_branch(stack)
+            root.layout()
+            self.select((root, 0))
+        elif (i == 0 and stack.blocks[0].key in EVENTS) or len(stack.blocks)==1:
             self.stacks.remove(stack)
             self.select(None)
         else:
@@ -441,7 +576,7 @@ class Board(QWidget):
         if self.stacks:
             box = QRectF()
             for stack in self.stacks:
-                box = box.united(QRectF(stack.pos.x(), stack.pos.y(), WIDTH, len(stack.blocks)*HEIGHT))
+                box = box.united(stack.layout())
             self.scale = min(1.4, (self.width()-48)/box.width(), (self.height()-48)/box.height())
             self.offset = QPointF(self.rect().center()) - box.center()*self.scale
         self.update()
@@ -451,7 +586,7 @@ class Board(QWidget):
 
     def hit(self, pos):
         xy = self.world(pos)
-        for s in reversed(self.stacks):
+        for s in reversed([part for root in self.stacks for part in self.parts(root)]):
             local = xy-s.pos
             if 0 <= local.x() < WIDTH and 0 <= local.y() < len(s.blocks)*HEIGHT:
                 return s, int(local.y()//HEIGHT)
@@ -488,16 +623,25 @@ class Board(QWidget):
         drag = self.dragging
         drag.pos = self.world(point)-self.delta
         self.snap = None
-        best = 1e9
-        for s in self.stacks:
-            for i in range(len(s.blocks)+1):
-                anchor = s.pos+QPointF(0, HEIGHT*(i if i else -len(drag.blocks)))
-                d = drag.pos-anchor
-                score = abs(d.x())*.2 + abs(d.y())
-                if abs(d.x()) < WIDTH*.63 and abs(d.y()) < 35 and score < best:
-                    if check_order(s.blocks[:i]+drag.blocks+s.blocks[i:]):
-                        self.snap, best = (s, i), score
+        self.best = 1e9
+        if drag.branches:
+            self.update()
+            return
+        for root in self.stacks:
+            root.layout()
+            for s in root.branches or [root]:
+                self.snap_to(root, s, drag)
         self.update()
+
+    def snap_to(self, root, s, drag):
+        for i in range(1 if s is not root else 0, len(s.blocks)+1):
+            anchor = s.pos+QPointF(0, HEIGHT*(i if i else -len(drag.blocks)))
+            d = drag.pos-anchor
+            score = abs(d.x())*.2 + abs(d.y())
+            if abs(d.x()) < WIDTH*.63 and abs(d.y()) < 35 and score < self.best:
+                parts = s.blocks[:i]+drag.blocks+s.blocks[i:]
+                if check_order(parts if root is s else root.path(s, parts)):
+                    self.snap, self.best = (s, i), score
 
     def drop(self, point):
         self.move_drag(point)
@@ -513,13 +657,17 @@ class Board(QWidget):
                 if not i:
                     s.pos -= QPointF(0, HEIGHT*len(drag.blocks))
                 s.blocks[i:i] = drag.blocks
-                self.make_room(s, HEIGHT * len(drag.blocks))
+                self.make_room(s)
                 self.select((s, i))
             else:
                 self.stacks.append(drag)
+                if drag.branches:
+                    drag.layout()
                 self.select((drag, 0))
             self.changed.emit()
         self.snap = None
+        if self.fitted and any(s.branches for s in self.stacks):
+            self.fit()
         self.update()
 
     def mousePressEvent(self, event):
@@ -548,6 +696,14 @@ class Board(QWidget):
                 return
             self.before = self.snapshot()
             s, i = item
+            root = self.root(s)
+            if i == 0 and (s is not root or s.branches):
+                self.dragging = root
+                self.stacks.remove(root)
+                self.selected = None
+                self.delta = self.world(start)-root.pos
+                self.move_drag(pos)
+                return
             # Drag a connected tail. Shift isolates an individual non-event block.
             end = i+1 if i and event.modifiers() & Qt.KeyboardModifier.ShiftModifier else len(s.blocks)
             self.dragging = Stack(s.pos+QPointF(0, i*HEIGHT), s.blocks[i:end])
@@ -587,7 +743,26 @@ class Board(QWidget):
             p.drawText(self.rect().translated(0, 28), CENTER, "then add the actions to run.")
         p.translate(self.offset)
         p.scale(self.scale, self.scale)
-        for s in self.stacks + ([self.dragging] if self.dragging else []):
+        roots = self.stacks + ([self.dragging] if self.dragging else [])
+        for root in roots:
+            root.layout()
+            if not root.branches:
+                continue
+            p.save()
+            p.setPen(QPen(QColor(self.theme.soft), 1.8))
+            x, y = root.pos.x()+21, root.pos.y()+HEIGHT
+            p.drawLine(QPointF(x, y), QPointF(x, y+FORK/2))
+            p.drawLine(QPointF(root.branches[0].pos.x()+21, y+FORK/2),
+                       QPointF(root.branches[-1].pos.x()+21, y+FORK/2))
+            for lane in root.branches:
+                target = lane.pos+QPointF(21, 0)
+                p.drawLine(target-QPointF(0, FORK/2), target)
+                p.drawPolyline([target-QPointF(4, 10), target-QPointF(0, 6), target-QPointF(-4, 10)])
+            p.setBrush(QColor(self.theme.left))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(x, y+FORK/2), 4, 4)
+            p.restore()
+        for s in [part for root in roots for part in self.parts(root)]:
             p.save()
             p.translate(s.pos)
             if s is self.dragging:
@@ -595,12 +770,13 @@ class Board(QWidget):
             p.setPen(QPen(QColor(self.theme.edge), 1))
             p.setBrush(QColor(self.theme.panel))
             p.drawRoundedRect(QRectF(0, 0, WIDTH, HEIGHT*len(s.blocks)), 8, 8)
-            if not s.blocks[0].values.get("enabled", True):
+            if not self.root(s).blocks[0].values.get("enabled", True):
                 p.setOpacity(.55)
             for i, block in enumerate(s.blocks):
                 paint_step(p, self.theme, block, i, len(s.blocks),
                            self.selected == (s, i), self.playing == (s, i),
-                           block.key in self.unavailable)
+                           block.key in self.unavailable, bool(s.branches),
+                           len(s.blocks) > 1 and s.blocks[1].key in CONDITIONS)
                 p.translate(0, HEIGHT)
             p.restore()
         if self.snap:

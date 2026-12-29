@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QSpinBox, QToolTip
 
 import Triton as tr
 from blocks import HEIGHT, LABELS, WIDTH, Stack
-from triton_automation import Action, Engine, Reading, Rule, export_rules, import_rules
+from triton_automation import Action, BUTTONS, Engine, Reading, Rule, decode, encode, export_rules, import_rules
 
 
 class StackTests(unittest.TestCase):
@@ -64,6 +64,84 @@ class CanvasTests(unittest.TestCase):
     def drag_step(self, key, row=0):
         palette = self.d.palette
         self.drag(palette, palette.entries[key].center().toPoint(), QPoint(95, 70 + HEIGHT*row))
+
+    def drop_below(self, lane, key):
+        point = (lane.pos + QPointF(45, HEIGHT * (len(lane.blocks)+.5))) * self.b.scale + self.b.offset
+        self.b.drag_new(key, point)
+        self.assertEqual(self.b.snap, (lane, len(lane.blocks)))
+        self.b.drop(point)
+
+    def test_combo_branch_edit_save_and_fire(self):
+        self.b.load([Rule("chord", "steam", first="L4", second="A", hold_ms=400)])
+        self.d.branch_button.click()
+        root = self.b.stacks[0]
+        left, right = root.branches
+        self.assertEqual(right.blocks[0].values["second"], "B")
+        with self.assertRaisesRegex(ValueError, "Add an action"):
+            self.d.compile_rules()
+        self.drop_below(right, "show")
+        self.b.select((root, 0))
+        first = self.d.config.widget().findChild(QComboBox, "first")
+        first.setCurrentIndex(first.findData("R4"))
+        self.b.select((right, 0))
+        self.d.config.widget().findChild(QSpinBox, "hold_ms").setValue(700)
+        rules = self.d.compile_rules()
+        self.assertEqual([r.first for r in rules], ["R4", "R4"])
+        self.assertEqual([r.hold_ms for r in rules], [400, 700])
+        self.assertTrue(rules[0].branch_group == rules[1].branch_group != 0)
+        for restored in [decode(encode("Preview", rules))[1], import_rules(export_rules(rules))]:
+            self.b.load(restored)
+            self.assertEqual(len(self.b.stacks), 1)
+            self.assertEqual(len(self.b.stacks[0].branches), 2)
+            self.assertEqual(self.d.compile_rules(), rules)
+        engine = Engine(rules)
+        def press(t, *keys):
+            bits = sum(1 << BUTTONS[key] for key in keys)
+            return engine.step(t, {1: Reading(bits, t, 80, "Undocked", 0, False)})
+        press(0)
+        press(.01, "R4", "A")
+        self.assertEqual(press(.5, "R4", "A"), [rules[0]])
+        press(.6, "R4")
+        press(.7, "R4", "B")
+        self.assertFalse(press(1.2, "R4", "B"))
+        self.assertEqual(press(1.5, "R4", "B"), [rules[1]])
+        self.d.save()
+        self.d.revert()
+        self.assertEqual(len(self.b.stacks[0].branches), 2)
+
+    def test_branch_simulation_delete_and_undo(self):
+        original = Rule("pickup", "notify", grip="left")
+        self.b.load([original])
+        self.d.branch_button.click()
+        root = self.b.stacks[0]
+        lane = root.branches[1]
+        self.drop_below(lane, "grip")
+        c = self.d.config.widget().findChild(QComboBox, "grip")
+        c.setCurrentIndex(c.findData("right"))
+        self.drop_below(lane, "show")
+        self.assertEqual(self.d.compile_rules(), [original, Rule("pickup", "show", grip="right")])
+        with patch.object(self.auto, "dispatch") as send:
+            self.d.run_test()
+            self.assertEqual(self.b.playing, (root, 0))
+            for index in range(3):
+                self.d.advance()
+                self.assertEqual(self.b.playing, (lane, index))
+            self.d.advance()
+            send.assert_not_called()
+        self.b.select((lane, 0))
+        self.b.delete()
+        self.assertFalse(root.branches)
+        self.assertEqual(self.d.compile_rules(), [original])
+        self.b.undo()
+        self.assertEqual(len(self.b.stacks[0].branches), 2)
+        self.b.undo(True)
+        self.assertEqual(self.d.compile_rules(), [original])
+
+    def test_incompatible_group_rejected(self):
+        bad = [Rule("chord", "steam", branch_group=1), Rule("pickup", "notify", branch_group=1)]
+        self.assertEqual(decode(encode("Live", bad)), ("Off", []))
+        with self.assertRaisesRegex(ValueError, "share"):
+            import_rules(export_rules(bad))
 
     def test_library_clicks_leave_draft_and_selection_unchanged(self):
         palette = self.d.palette

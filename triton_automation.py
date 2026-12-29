@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Opt-in automation rules. Hardware reports stay in the monitor."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 from pathlib import Path
 
@@ -73,8 +73,12 @@ class Rule:
     hold_ms: int = 600
     cooldown_ms: int = 2000
     rising: bool = False
+    # A shared trigger is a layout choice. Matching and duplicate checks use the actual steps.
+    branch_group: int = field(default=0, compare=False)
 
     def __post_init__(self):
+        if type(self.branch_group) is not int or not 0 <= self.branch_group <= 100:
+            raise ValueError("Invalid branch group")
         if self.event not in EVENTS or self.source not in SOURCES or self.grip not in GRIPS:
             raise ValueError("Unknown event, connection or grip")
         if type(self.rising) is not bool or (self.rising and self.event != "low"):
@@ -137,9 +141,23 @@ def battery_title(value, rising):
 def encode(mode, rules):
     rows = [asdict(rule) for rule in rules]
     for row in rows:
+        if not row["branch_group"]:
+            del row["branch_group"]
         if not row["rising"]:
             del row["rising"]
     return json.dumps([mode, rows])
+
+
+def validate_groups(rules):
+    groups = {}
+    for rule in rules:
+        if not rule.branch_group:
+            continue
+        fields = {"pickup": ("dock_ms", "settle_ms", "window_ms"),
+                  "chord": ("first",), "low": ("value", "rising")}.get(rule.event, ())
+        signature = (rule.event, rule.enabled, rule.cooldown_ms, *(getattr(rule, f) for f in fields))
+        if groups.setdefault(rule.branch_group, signature) != signature:
+            raise ValueError("Branches must share the same trigger settings.")
 
 
 def decode(raw):
@@ -153,6 +171,7 @@ def decode(raw):
                     raise ValueError("Invalid rule")
                 row["then"] = tuple(Action(**a) for a in row.get("then", []))
                 rules.append(Rule(**row))
+            validate_groups(rules)
             return mode, rules
     except (TypeError, ValueError, RecursionError):
         pass
@@ -164,6 +183,8 @@ def export_rules(rules):
     records = []
     for rule in rules:
         row = dict(event=rule.event, source=rule.source, enabled=rule.enabled, cooldown_ms=rule.cooldown_ms)
+        if rule.branch_group:
+            row["branch_group"] = rule.branch_group
         if rule.minimum:
             row["minimum"] = rule.minimum
         if rule.event == "pickup":
@@ -209,6 +230,7 @@ def import_rules(raw, choose_program=None):
                 item["path"] = choose_program()
             actions.append(Action(**item))
         rules.append(Rule(**row, **asdict(actions[0]), then=tuple(actions[1:])))
+    validate_groups(rules)
     if len(set(rules)) != len(rules):
         raise ValueError("Duplicate rules")
     return rules

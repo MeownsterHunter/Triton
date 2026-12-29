@@ -293,6 +293,8 @@ def panel():
 
 
 HELP = {
+    "with": "Hold this button together with the shared first button. Each branch has its own hold time.",
+    "branch": "Drag conditions and actions below this branch. Without conditions it runs on every match.",
     "pickup": "Starts when the controller leaves a powered Puck. Grip contact is optional.",
     "dock": "Puck contact and a fresh reading of at least 4 V confirm docking.",
     "lost": "Includes sleep and interrupted reports.",
@@ -356,7 +358,7 @@ class Editor(QDialog):
     def __init__(self, owner):
         super().__init__(owner.window)
         self.owner = owner
-        self.setWindowTitle("Triton  •  Automation studio")
+        self.setWindowTitle("Triton  •  Automation Studio")
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setMinimumSize(924, 580)
         area = self.screen().availableGeometry()
@@ -456,6 +458,9 @@ class Editor(QDialog):
         self.config.setWidgetResizable(True)
         self.config.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side.addWidget(self.config, 1)
+        self.branch_button = button("Add branch", self.board.add_branch,
+                                    "Share this trigger with another set of conditions and actions.")
+        side.addWidget(self.branch_button)
         self.delete_button = button("Remove", self.board.delete)
         self.duplicate_button = button("Duplicate", self.duplicate)
         side.addLayout(row(self.duplicate_button, self.delete_button))
@@ -552,7 +557,9 @@ class Editor(QDialog):
         self.stop_button.setVisible(self.owner.mode != "Off")
         self.undo_button.setEnabled(bool(b.undo_log))
         self.redo_button.setEnabled(bool(b.redo_log))
-        self.count.setText(f"  {len(b.stacks)} " + ("rule" if len(b.stacks)==1 else "rules"))
+        count = f"  {len(b.stacks)} " + ("rule" if len(b.stacks)==1 else "rules")
+        branches = sum(len(s.branches) for s in b.stacks)
+        self.count.setText(count + (f" · {branches} branches" if branches else ""))
         self.example_button.setVisible(not b.stacks)
         selected = self.mode.currentText()
         active = self.owner.mode
@@ -591,9 +598,12 @@ class Editor(QDialog):
         if self.board.selected:
             self.board.record()
             stack, idx = self.board.selected
-            new = Stack(self.board.free_pos(), deepcopy(stack.blocks))
+            original = self.board.root(stack)
+            new = deepcopy(original)
+            new.pos = self.board.free_pos()
             self.board.stacks.append(new)
-            self.board.select((new, idx))
+            self.board.make_room(new)
+            self.board.select((new if original is stack else new.branches[original.branches.index(stack)], idx))
             self.board.fit()
             self.changed()
 
@@ -606,6 +616,7 @@ class Editor(QDialog):
         self.config.setWidget(widget)
         for item in (self.delete_button, self.duplicate_button, self.test):
             item.setEnabled(bool(b.selected))
+        self.branch_button.setEnabled(False)
         if not b.selected:
             self.section.setText("Step settings")
             tip = label("Select a step to edit it. Drag a trigger to move its rule. Drag empty space to pan.", "muted")
@@ -614,10 +625,16 @@ class Editor(QDialog):
             box.addStretch()
             return
         stack, idx = b.selected
+        shared = b.root(stack)
+        self.branch_button.setEnabled(shared.blocks[0].key in EVENTS)
+        self.test.setEnabled(not stack.branches)
+        if not self.timer.isActive():
+            self.test.setText("▶   Simulate branch" if shared is not stack else "▶   Simulate rule")
         block = stack.blocks[idx]
         k, v = block.key, block.values
-        self.delete_button.setText("Delete rule" if k in EVENTS else "Remove")
-        self.section.setText("Trigger" if k in EVENTS else "Condition" if k in CONDITIONS else "Action")
+        marker = k in ("with", "branch")
+        self.delete_button.setText("Delete branch" if marker else "Delete rule" if k in EVENTS else "Remove")
+        self.section.setText("Branch" if marker else "Trigger" if k in EVENTS else "Condition" if k in CONDITIONS else "Action")
         title = label(LABELS[k])
         reason = b.unavailable.get(k)
         title.setStyleSheet(f"font-size:15px; font-weight:700; color:{b.theme.dim if reason else color_for(k, b.theme)};")
@@ -683,10 +700,12 @@ class Editor(QDialog):
                 percent.setRange(lo, hi)
 
             direction.currentIndexChanged.connect(change_direction)
-        elif k == "chord":
-            choose("first", "First button", BUTTON_MAP, "L4")
-            choose("second", "Second button", BUTTON_MAP, "R4")
-            number("hold_ms", "Hold time", 600)
+        elif k in ("chord", "with"):
+            if k == "chord":
+                choose("first", "Shared first button" if stack.branches else "First button", BUTTON_MAP, "L4")
+            if not stack.branches:
+                choose("second", "Second button", BUTTON_MAP, "R4")
+                number("hold_ms", "Hold time", 600)
         elif k == "source":
             choose("source", "Connection", {k: name for k, name in SOURCES.items() if k != "all"}, "puck")
         elif k == "grip":
@@ -708,7 +727,10 @@ class Editor(QDialog):
             box.addWidget(button("Choose application…", browse))
         if k in EVENTS:
             number("cooldown_ms", "Cooldown", 2000)
-        tip = label(live_warning(reason) if reason else HELP[k], "muted")
+        hint = HELP[k]
+        if stack.branches:
+            hint += " Changes here affect all branches. Select a branch to simulate it."
+        tip = label(live_warning(reason) if reason else hint, "muted")
         tip.setWordWrap(True)
         box.addWidget(tip)
         box.addStretch()
@@ -719,18 +741,21 @@ class Editor(QDialog):
 
     def stop_test(self):
         self.timer.stop()
-        self.test.setText("▶   Simulate rule")
+        current = self.board.selected
+        branch = current and self.board.root(current[0]) is not current[0]
+        self.test.setText("▶   Simulate branch" if branch else "▶   Simulate rule")
         self.board.playing = None
         self.board.update()
 
     def flash(self, rule):
-        for stack in self.board.stacks:
-            try:
-                if stack.compile() == rule:
-                    self.play(stack, False)
-                    return
-            except ValueError:
-                continue
+        for root in self.board.stacks:
+            for lane in root.branches or [root]:
+                try:
+                    if root.compile_path(lane) == rule:
+                        self.play(lane, False)
+                        return
+                except ValueError:
+                    continue
 
     def run_test(self):
         if self.timer.isActive() and self.demo:
@@ -741,7 +766,7 @@ class Editor(QDialog):
             return
         stack = self.board.selected[0]
         try:
-            stack.compile()
+            self.board.root(stack).compile_path(stack)
         except ValueError as exc:
             self.tell(str(exc))
             return
@@ -750,7 +775,9 @@ class Editor(QDialog):
     def play(self, stack, dry):
         self.stop_test()
         self.demo = dry
-        self.play_stack = stack
+        root = self.board.root(stack)
+        self.play_path = [(root, 0)] if root is not stack else []
+        self.play_path.extend((stack, i) for i in range(len(stack.blocks)))
         self.step_index = 0
         if dry:
             self.test.setText("■   Stop simulation")
@@ -761,15 +788,15 @@ class Editor(QDialog):
         self.timer.start(450 if dry else 150)
 
     def advance(self):
-        stack = self.play_stack
-        if stack not in self.board.stacks or self.step_index >= len(stack.blocks):
+        if self.step_index >= len(self.play_path) or self.play_path[0][0] not in self.board.stacks:
             self.stop_test()
             if self.demo:
                 self.tell("Simulation complete. No desktop actions were sent.")
             return
-        self.board.playing = stack, self.step_index
+        stack, index = self.play_path[self.step_index]
+        self.board.playing = (stack, index)
         if self.demo:
-            text = stack.blocks[self.step_index].title
+            text = stack.blocks[index].title
             self.history.insertItem(0, f"Simulation  {self.step_index+1:02}   ·   {text}")
             self.history.scrollToTop()
         self.step_index += 1
@@ -779,16 +806,17 @@ class Editor(QDialog):
         if self.board.dragging:
             raise ValueError("Finish moving the step first.")
         rules = []
-        for stack in self.board.stacks:
-            try:
-                rule = stack.compile()
-                if rule in rules:
-                    raise ValueError("This rule duplicates another rule.")
-            except ValueError:
-                self.board.select((stack, 0))
-                self.board.reveal(stack, 0)
-                raise
-            rules.append(rule)
+        for group, root in enumerate(self.board.stacks, 1):
+            for lane in root.branches or [root]:
+                try:
+                    rule = root.compile_path(lane, group if root.branches else 0)
+                    if rule in rules:
+                        raise ValueError("This rule duplicates another rule.")
+                except ValueError:
+                    self.board.select((lane, 0))
+                    self.board.reveal(lane, 0)
+                    raise
+                rules.append(rule)
         if len(rules)>100:
             raise ValueError("Keep at most 100 rules.")
         return rules
@@ -813,7 +841,8 @@ class Editor(QDialog):
             self.tell(str(exc))
             return
         settings = self.owner.window.settings
-        self.saved_positions = [[s.pos.x(), s.pos.y()] for s in self.board.stacks]
+        self.saved_positions = [[s.pos.x(), s.pos.y()] for s in self.board.stacks
+                                for _ in s.branches or [s]]
         settings.setValue(POSITIONS, json.dumps(self.saved_positions))
         settings.setValue(CONFIG, encode(mode, rules))
         self.owner.apply(mode, rules)
@@ -821,7 +850,8 @@ class Editor(QDialog):
         self.stop_test()
         self.dirty = False
         self.status()
-        self.tell(f"Saved   ·   {mode}   ·   {sum(r.enabled for r in rules)} enabled")
+        enabled = sum(s.blocks[0].values.get("enabled", True) for s in self.board.stacks)
+        self.tell(f"Saved   ·   {mode}   ·   {enabled} enabled")
         self.refresh_history()
 
     def load_file(self):
@@ -835,18 +865,21 @@ class Editor(QDialog):
                 raise ValueError("Rule files must be smaller than 256 KiB.")
             additions = import_rules(data.decode("utf-8"), lambda: choose_app(self))
             existing = []
-            for stack in self.board.stacks:
-                try:
-                    existing.append(stack.compile())
-                except ValueError:
-                    continue
+            for root in self.board.stacks:
+                for lane in root.branches or [root]:
+                    try:
+                        existing.append(root.compile_path(lane))
+                    except ValueError:
+                        continue
             additions = [r for r in additions if r not in existing]
-            if len(self.board.stacks)+len(additions)>100:
+            if sum(len(s.branches) or 1 for s in self.board.stacks)+len(additions)>100:
                 raise ValueError("Keep at most 100 rules.")
             if additions:
                 self.board.record()
-                for rule in additions:
-                    self.board.stacks.append(Stack.from_rule(rule, self.board.free_pos()))
+                self.board.append_rules(additions)
+                for root in self.board.stacks:
+                    if root.branches:
+                        self.board.make_room(root)
                 self.board.select((self.board.stacks[-1], 0))
                 self.board.fit()
                 self.changed()
