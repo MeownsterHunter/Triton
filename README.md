@@ -1,6 +1,8 @@
 # Triton
 
-See your **2026 Steam Controller** move in 3D as you play. Check your battery and wireless signal, or set Steam Big Picture to open when you pick up the controller.
+Tilt your **2026 Steam Controller** and the 3D model tilts with you. Pull a trigger and watch it move as Triton shows how far you've pressed it, from 0% to 100%.
+
+Check for stick drift or a weak Puck signal. Set Triton to alert you at **20% battery** or open **Steam Big Picture** when you pick up the controller.
 
 ## Download and install
 
